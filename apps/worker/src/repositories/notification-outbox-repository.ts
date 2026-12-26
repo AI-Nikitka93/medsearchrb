@@ -137,19 +137,18 @@ export class NotificationOutboxRepository {
         return [];
       }
 
-      for (const row of rows) {
-        await tx.execute({
-          sql: `
-            UPDATE notification_outbox
-            SET status = 'processing',
-                attempt_count = attempt_count + 1,
-                last_error = NULL,
-                claimed_at = ?
-            WHERE id = ?
-          `,
-          args: [claimedAt, row.id],
-        });
-      }
+      const placeholders = rows.map(() => "?").join(", ");
+      await tx.execute({
+        sql: `
+          UPDATE notification_outbox
+          SET status = 'processing',
+              attempt_count = attempt_count + 1,
+              last_error = NULL,
+              claimed_at = ?
+          WHERE id IN (${placeholders})
+        `,
+        args: [claimedAt, ...rows.map((row) => row.id)],
+      });
 
       await tx.commit();
       return rows.map((row) => ({

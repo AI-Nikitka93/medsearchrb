@@ -187,7 +187,7 @@ class GenericPromoSiteScraper(BaseScraper):
             if self._has_explicit_stale_year(title) or self._has_past_day_month_without_year(title):
                 continue
 
-            published_on = self._find_published_on(soup, detail.url) or published_hint
+            published_on = self._find_published_on(soup, detail.url, content_text) or published_hint
             valid_until = self._find_deadline(f"{title} {content_text}", published_on)
             if self._date_sensitive_title_without_date_evidence(title, valid_until, published_on):
                 continue
@@ -316,7 +316,7 @@ class GenericPromoSiteScraper(BaseScraper):
         except ValueError:
             return None
 
-    def _find_published_on(self, soup, url: str) -> str | None:
+    def _find_published_on(self, soup, url: str, content_text: str | None = None) -> str | None:
         for selector in ("time[datetime]", ".date", ".news-date", ".post-date"):
             node = soup.select_one(selector)
             if not node:
@@ -329,6 +329,13 @@ class GenericPromoSiteScraper(BaseScraper):
         match = re.search(r"/(20\d{2})/(\d{1,2})/(\d{1,2})/", url)
         if match:
             return date(int(match.group(1)), int(match.group(2)), int(match.group(3))).isoformat()
+
+        if content_text:
+            leading_date = re.match(r"^\s*(\d{2}\.\d{2}\.20\d{2})\b", content_text)
+            if leading_date:
+                parsed = self.parse_promotion_date(leading_date.group(1))
+                if parsed:
+                    return parsed.isoformat()
 
         return None
 

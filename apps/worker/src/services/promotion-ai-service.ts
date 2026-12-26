@@ -17,6 +17,7 @@ const aiPromotionAuditSchema = z.object({
 
 export type PromotionAiAuditInput = {
   title: string;
+  description?: string | null;
   clinicName?: string | null;
   sourceName?: string | null;
   sourceUrl: string;
@@ -146,6 +147,20 @@ function extractAiText(payload: unknown): string {
   throw new Error("Unable to extract text from Workers AI response");
 }
 
+function stripHtmlToText(value: string) {
+  return value
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/giu, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/giu, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/giu, " ")
+    .replace(/<[^>]+>/gu, " ")
+    .replace(/&nbsp;|&#160;|&#xA0;/giu, " ")
+    .replace(/&amp;/giu, "&")
+    .replace(/&quot;|&apos;|&#39;/giu, '"')
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 function buildPromotionAuditPrompt(input: PromotionAiAuditInput, pageText: string) {
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Minsk",
@@ -166,7 +181,7 @@ function buildPromotionAuditPrompt(input: PromotionAiAuditInput, pageText: strin
   return [
     "Ты проверяешь акцию частной клиники для Telegram-канала.",
     "Нужно быть очень консервативным: если есть сомнение, выбирай uncertain, а не active.",
-    "Считай ended, если акция явно завершена, срок истек, это архивная новость/старый анонс или условия больше не выглядят актуальными.",
+    "Считай ended, если акция явно завершена, срок истек, это архивная новость/старый анонс, указаны старые неденоминированные суммы (сотни тысяч/миллионы рублей) или условия больше не выглядят актуальными.",
     "Считай active только если текст реально выглядит как действующая акция сейчас.",
     `Сегодняшняя дата: ${today}.`,
     "Если в тексте есть только старые даты публикации/вступления в силу за прошлые месяцы или прошлый год, а свежего дедлайна или явного признака действия сейчас нет, выбирай ended.",
@@ -178,6 +193,7 @@ function buildPromotionAuditPrompt(input: PromotionAiAuditInput, pageText: strin
     'Формат JSON: {"status":"active|ended|uncertain","confidence":0.0,"reason":"...","suggested_title":"...|null","suggested_body":"...|null"}',
     "",
     `Заголовок: ${input.title}`,
+    `Описание: ${input.description?.trim() || "не указано"}`,
     `Клиника: ${input.clinicName ?? "не указана"}`,
     `Источник: ${input.sourceName ?? "не указан"}`,
     `URL: ${input.sourceUrl}`,
@@ -210,7 +226,7 @@ export class PromotionAiService {
       throw new Error(`Failed to load promotion page: HTTP ${response.status}`);
     }
 
-    return (await response.text()).slice(0, 12_000);
+    return (await response.text()).slice(0, 1_000_000);
   }
 
   async auditPromotion(
@@ -258,12 +274,12 @@ export class PromotionAiService {
 
     const model = env.AI_PROMO_MODEL?.trim() || DEFAULT_PROMOTION_AI_MODEL;
     let pageText = input.pageText?.trim()
-      ? input.pageText.slice(0, 12_000)
+      ? stripHtmlToText(input.pageText).slice(0, 12_000)
       : "";
 
     if (!pageText) {
       try {
-        pageText = await this.loadPageText(input.sourceUrl);
+        pageText = stripHtmlToText(await this.loadPageText(input.sourceUrl)).slice(0, 12_000);
       } catch (error) {
         pageText =
           `Не удалось загрузить страницу источника автоматически. ` +
@@ -369,12 +385,12 @@ export class PromotionAiService {
     }
 
     let pageText = input.pageText?.trim()
-      ? input.pageText.slice(0, 12_000)
+      ? stripHtmlToText(input.pageText).slice(0, 12_000)
       : "";
 
     if (!pageText) {
       try {
-        pageText = await this.loadPageText(input.sourceUrl);
+        pageText = stripHtmlToText(await this.loadPageText(input.sourceUrl)).slice(0, 12_000);
       } catch (error) {
         pageText =
           `Не удалось загрузить страницу источника автоматически. ` +

@@ -121,10 +121,46 @@ function isSameOfficialHost(sourceUrl: string, clinicSiteUrl: string | null) {
   }
 }
 
+function hasStaleArchiveSignal(title: string, description: string, endsAt: string | null): string | null {
+  if (endsAt) {
+    return null;
+  }
+
+  const text = `${title} ${description}`;
+  const currentYear = new Date().getUTCFullYear();
+  const hasCurrentOrFutureYear = Array.from(text.matchAll(/\b(20\d{2})\b/gu)).some(
+    (match) => Number(match[1]) >= currentYear,
+  );
+
+  // Pre-denomination Belarusian ruble amounts (before July 2016: 1 BYN = 10,000 BYR)
+  // Require currency or "на сумму" directly adjacent to the large amount to avoid matching patient counts.
+  const preDenomPattern =
+    /(?<![\p{L}\p{N}])(?:на\s+сумму\s+)?(?:\d{1,3}[\s\u00a0]\d{3}[\s\u00a0]\d{3}|\d{3}[\s\u00a0]000)\s*(?:руб(?:лей|ля|ль|\.)?|р\.|byr)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])на\s+сумму\s+(?:\d{1,3}[\s\u00a0]\d{3}[\s\u00a0]\d{3}|\d{3}[\s\u00a0]000)(?![\p{L}\p{N}])/iu;
+  if (!hasCurrentOrFutureYear && preDenomPattern.test(text)) {
+    return "Promotion contains pre-denomination Belarusian ruble amounts";
+  }
+
+  // Leading publication date on archive news descriptions older than 180 days with no current/future year.
+  const nowMs = Date.now();
+  const staleThresholdMs = 180 * 24 * 60 * 60 * 1000;
+  const leadingDate = description.match(/^\s*(\d{2})\.(\d{2})\.(20\d{2})\b/u);
+  if (leadingDate && !hasCurrentOrFutureYear) {
+    const day = Number(leadingDate[1]);
+    const month = Number(leadingDate[2]);
+    const year = Number(leadingDate[3]);
+    const dateMs = Date.UTC(year, month - 1, day);
+    if (Number.isFinite(dateMs) && nowMs - dateMs > staleThresholdMs) {
+      return `Promotion references an archive date (${leadingDate[0].trim()}) with no current validity evidence`;
+    }
+  }
+
+  return null;
+}
+
 export class PromotionChannelService {
   constructor(
     private readonly repo = new NotificationOutboxRepository(),
-    private readonly batchLimit = 10,
+    private readonly batchLimit = 3,
     private readonly promotionAi = new PromotionAiService(),
     private readonly sendDelayMs = 2000,
   ) {}
@@ -483,10 +519,19 @@ export class PromotionChannelService {
       };
     }
 
+    const staleArchiveReason = hasStaleArchiveSignal(title, description, endsAt);
+    if (staleArchiveReason) {
+      return {
+        status: "ended",
+        reason: staleArchiveReason,
+      };
+    }
+
     if (!endsAt && this.promotionAi.isAvailable(env)) {
       try {
         const aiAudit = await this.promotionAi.auditPromotion(env, {
           title,
+          description,
           clinicName,
           sourceName,
           sourceUrl,

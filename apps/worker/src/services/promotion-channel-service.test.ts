@@ -298,3 +298,151 @@ test("a promotion update edits its existing channel post instead of sending a du
     restoreFetch();
   }
 });
+
+test("archive-dated promotion edits existing channel post to ended without calling AI", async () => {
+  const archivePayload = {
+    ...payload,
+    title: "Бесплатное УЗИ щитовидной железы",
+    description_short:
+      "11.04.2018 Бесплатное УЗИ щитовидной железы для жителей района при обращении в медицинский центр.",
+    ends_at: null,
+    published_at: null,
+  };
+  const delivery = {
+    outbox_id: "sent-archive-outbox",
+    chat_id: "-1001234567890",
+    message_id: 152,
+  };
+  const { repository, calls } = makeRepository({
+    getPromotionChannelPayload: async () => archivePayload,
+    getSentPromotionDelivery: async () => delivery,
+  });
+  let aiCalled = false;
+  const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const restoreFetch = replaceFetch(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === archivePayload.source_url) {
+      return new Response(`${archivePayload.title}. ${archivePayload.description_short}`, { status: 200 });
+    }
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    requests.push({ url, body });
+    return new Response(JSON.stringify({ ok: true, result: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  try {
+    const service = new PromotionChannelService(
+      repository,
+      4,
+      {
+        isAvailable: () => true,
+        auditPromotion: async () => {
+          aiCalled = true;
+          throw new Error("AI should not be called for deterministic archive dates");
+        },
+      } as unknown as PromotionAiService,
+      0,
+    );
+    const result = await service.dispatchPendingWithClient({} as Client, env);
+
+    assert.equal(aiCalled, false);
+    assert.equal(result.sent, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(requests.length, 1);
+    assert.match(requests[0].url, /editMessageText$/);
+    assert.equal(requests[0].body.message_id, 152);
+    assert.match(String(requests[0].body.text), /Акция завершена/);
+    assert.equal(calls.some((call) => call.method === "deactivatePromotion"), true);
+    assert.equal(calls.some((call) => call.method === "markDiscarded"), true);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test("pre-denomination ruble promotion is discarded and not published", async () => {
+  const oldRublePayload = {
+    ...payload,
+    title: "Услуги по гинекологии и УЗИ плюс сертификат",
+    description_short:
+      "При получении медицинских услуг по гинекологии и УЗИ на сумму 1 500 000 и выше пациентам дарится сертификат на 100 000 рублей.",
+    ends_at: null,
+    published_at: null,
+  };
+  const { repository, calls } = makeRepository({
+    getPromotionChannelPayload: async () => oldRublePayload,
+  });
+  let telegramCalled = false;
+  const restoreFetch = replaceFetch(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === oldRublePayload.source_url) {
+      return new Response(`${oldRublePayload.title}. ${oldRublePayload.description_short}`, { status: 200 });
+    }
+    telegramCalled = true;
+    throw new Error("Telegram should not be called for pre-denomination prices");
+  });
+
+  try {
+    const service = new PromotionChannelService(
+      repository,
+      4,
+      { isAvailable: () => false } as unknown as PromotionAiService,
+      0,
+    );
+    const result = await service.dispatchPendingWithClient({} as Client, env);
+
+    assert.equal(telegramCalled, false);
+    assert.equal(result.sent, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(calls.some((call) => call.method === "deactivatePromotion"), true);
+    const discarded = calls.find((call) => call.method === "markDiscarded");
+    assert.ok(discarded);
+    assert.match(String(discarded.args[2]), /pre-denomination/i);
+  } finally {
+    restoreFetch();
+  }
+});
+
+test("large non-currency counts and license dates do not trigger false-positive archive discard", async () => {
+  const validPayload = {
+    ...payload,
+    title: "Скидка 20 руб на первичный приём",
+    description_short:
+      "Более 100 000 пациентов выбрали наш центр (лицензия от 14.03.2019). Скидка 20 руб на первичную консультацию врача.",
+    ends_at: null,
+    published_at: null,
+  };
+  const { repository, calls } = makeRepository({
+    getPromotionChannelPayload: async () => validPayload,
+  });
+  let telegramCalled = false;
+  const restoreFetch = replaceFetch(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url === validPayload.source_url) {
+      return new Response(`${validPayload.title}. ${validPayload.description_short}`, { status: 200 });
+    }
+    telegramCalled = true;
+    return new Response(
+      JSON.stringify({ ok: true, result: { message_id: 200, chat: { id: -1001234567890 } } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  });
+
+  try {
+    const service = new PromotionChannelService(
+      repository,
+      3,
+      { isAvailable: () => false } as unknown as PromotionAiService,
+      0,
+    );
+    const result = await service.dispatchPendingWithClient({} as Client, env);
+
+    assert.equal(telegramCalled, true);
+    assert.equal(result.sent, 1);
+    assert.equal(result.skipped, 0);
+    assert.equal(calls.some((call) => call.method === "deactivatePromotion"), false);
+  } finally {
+    restoreFetch();
+  }
+});
