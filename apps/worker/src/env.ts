@@ -1,5 +1,6 @@
 export type WorkerBindings = {
   AI?: Ai;
+  AI_SEARCH_RATE_LIMITER?: RateLimit;
   APP_ENV?: string;
   API_VERSION?: string;
   AI_PROMO_MODEL?: string;

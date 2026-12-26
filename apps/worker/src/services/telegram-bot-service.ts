@@ -1,5 +1,6 @@
 import type { WorkerBindings } from "../env";
 import { requireBinding } from "../env";
+import { parseMessageIntent } from "../utils/bot-intent";
 
 type TelegramApiResponse<T> = {
   ok: boolean;
@@ -52,7 +53,10 @@ function withStartParam(url: string, startParam?: string | null) {
   }
 
   const parsed = new URL(url);
-  parsed.searchParams.set("start", startParam.trim());
+  const safeStartParam = startParam.trim().slice(0, 64);
+  parsed.searchParams.set("startapp", safeStartParam);
+  parsed.searchParams.set("tgWebAppStartParam", safeStartParam);
+  parsed.searchParams.set("start", safeStartParam);
   return parsed.toString();
 }
 
@@ -202,9 +206,20 @@ function buildHelpText(env: WorkerBindings) {
     "/start — открыть главное меню и кнопку поиска\n" +
     "/help — подсказка по использованию\n" +
     "/about — что умеет сервис\n" +
-    "/privacy — политика конфиденциальности\n\n" +
+    "/privacy — политика конфиденциальности\n" +
+    "/optout — запросить скрытие или исправление карточки\n\n" +
     `Если заметите неточность, напишите в поддержку: ${env.SUPPORT_USERNAME?.trim() || "@AI_Nikitka93"}` +
     buildChannelLine(env)
+  );
+}
+
+function buildOptOutText(env: WorkerBindings) {
+  return (
+    "Чтобы попросить скрыть или исправить карточку врача или клиники, " +
+    `напишите в поддержку: ${escapeHtml(env.SUPPORT_USERNAME?.trim() || "@AI_Nikitka93")}\n\n` +
+    "Приложите ссылку на карточку и коротко опишите запрос. Команда " +
+    "не скрывает карточку автоматически — обращение рассматривает поддержка.\n\n" +
+    "Не отправляйте в бот паспортные данные, медицинские документы или сведения о диагнозе."
   );
 }
 
@@ -264,7 +279,7 @@ export class TelegramBotService {
   private async handleMessage(chatId: number, text: string) {
     const trimmedText = text.trim();
     const [command, ...args] = trimmedText.split(/\s+/);
-    const normalizedCommand = command?.toLowerCase() ?? "";
+    const normalizedCommand = command?.toLowerCase().split("@")[0] ?? "";
     const startParam = args.join(" ").trim() || null;
 
     if (normalizedCommand === "/start") {
@@ -298,6 +313,25 @@ export class TelegramBotService {
         chat_id: chatId,
         text: buildPrivacyText(this.env),
         reply_markup: buildPrivacyKeyboard(this.env),
+      });
+      return;
+    }
+
+    if (normalizedCommand === "/optout") {
+      await this.sendMessage({
+        chat_id: chatId,
+        text: buildOptOutText(this.env),
+        disable_web_page_preview: true,
+      });
+      return;
+    }
+
+    const parsedIntent = parseMessageIntent(trimmedText);
+    if (parsedIntent) {
+      await this.sendMessage({
+        chat_id: chatId,
+        text: parsedIntent.replyText,
+        reply_markup: buildMainKeyboard(this.env, parsedIntent.startParam),
       });
       return;
     }

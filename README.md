@@ -22,8 +22,8 @@ This repository is published under a proprietary `All Rights Reserved` license.
 
 ## Production URLs
 
-- Mini App: `https://medsearch-minsk-miniapp.pages.dev`
-- Worker API: `https://medsearchrb-api.aiomdurman.workers.dev`
+- Mini App: `https://ai-nikitka93.github.io/medsearchrb/` (deprecated: `medsearch-minsk-miniapp.pages.dev`)
+- Worker API: `https://medsearchrb-api.aiartnikitka93.workers.dev`
 
 ## Cloud Sync
 

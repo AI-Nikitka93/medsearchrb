@@ -21,7 +21,13 @@ type DoctorRow = {
   reviews_count: number;
   specialties_csv: string;
   clinics_csv: string;
+  verified_clinic: boolean;
   promo_title: string | null;
+};
+
+type ClinicSummary = {
+  names: string[];
+  verified: boolean;
 };
 
 const NON_MEDICAL_SPECIALTY_SQL_PATTERNS = [
@@ -88,6 +94,136 @@ const NON_MEDICAL_CLINIC_SQL_PATTERNS = [
 
 export class DoctorsReadRepository {
   async list(db: SqlExecutor, filters: DoctorListFilters) {
+    let fastResult: { total: number; rows: DoctorRow[] } | null = null;
+    try {
+      fastResult = await this.listFromSearchDocs(db, filters);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+      if (
+        !msg.includes("no such table") ||
+        !msg.includes("doctor_search_docs")
+      ) {
+        throw error;
+      }
+      // Graceful fallback when materialized read model has not been migrated yet.
+      return this.listLegacy(db, filters);
+    }
+
+    if (fastResult === null) {
+      return this.listLegacy(db, filters);
+    }
+
+    return fastResult;
+  }
+
+  private async listFromSearchDocs(
+    db: SqlExecutor,
+    filters: DoctorListFilters,
+  ): Promise<{ total: number; rows: DoctorRow[] } | null> {
+    const whereClauses: string[] = [];
+    const args: Array<string | number> = [];
+
+    if (filters.q) {
+      const escaped = this.escapeLikePattern(filters.q);
+      const tokens = filters.q
+        .split(/\s+/u)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const includeClinicQuery = !isExcludedCatalogQuery(filters.q);
+      const blobCol = includeClinicQuery ? "search_blob" : "search_blob_no_clinics";
+
+      if (tokens.length > 1) {
+        for (const token of tokens.slice(0, 6)) {
+          whereClauses.push(`${blobCol} LIKE ? ESCAPE '\\'`);
+          args.push(`%${this.escapeLikePattern(token)}%`);
+        }
+      } else {
+        whereClauses.push(`${blobCol} LIKE ? ESCAPE '\\'`);
+        args.push(`%${escaped}%`);
+      }
+    }
+
+    if (filters.specialty) {
+      whereClauses.push("INSTR(specialty_keys, ?) > 0");
+      args.push(`|${filters.specialty}|`);
+    }
+
+    if (filters.clinic) {
+      whereClauses.push("INSTR(clinic_keys, ?) > 0");
+      args.push(`|${filters.clinic}|`);
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+    const offset = (filters.page - 1) * filters.perPage;
+
+    const pageResult = await db.execute({
+      sql: `
+        SELECT
+          doctor_id AS id,
+          slug,
+          full_name,
+          specialties_csv,
+          clinics_csv,
+          verified_clinic,
+          promo_title,
+          rating_avg,
+          reviews_count,
+          COUNT(*) OVER() AS total_count
+        FROM doctor_search_docs
+        ${whereSql}
+        ORDER BY reviews_count DESC, full_name ASC
+        LIMIT ? OFFSET ?
+      `,
+      args: [...args, filters.perPage, offset],
+    });
+
+    if (pageResult.rows.length === 0) {
+      if (offset === 0) {
+        const hasAnyRow = await db.execute({
+          sql: "SELECT 1 AS ok FROM doctor_search_docs LIMIT 1",
+          args: [],
+        });
+        if (hasAnyRow.rows.length === 0) {
+          return null;
+        }
+        return { total: 0, rows: [] as DoctorRow[] };
+      }
+
+      const countRes = await db.execute({
+        sql: `SELECT COUNT(*) AS total FROM doctor_search_docs ${whereSql}`,
+        args,
+      });
+      return {
+        total: Number(countRes.rows[0]?.total ?? 0),
+        rows: [] as DoctorRow[],
+      };
+    }
+
+    const total = Number(pageResult.rows[0]?.total_count ?? pageResult.rows.length);
+    return {
+      total,
+      rows: pageResult.rows.map((row) => ({
+        id: String(row.id),
+        slug: String(row.slug),
+        full_name: String(row.full_name),
+        rating_avg: row.rating_avg === null ? null : Number(row.rating_avg),
+        reviews_count: Number(row.reviews_count ?? 0),
+        specialties_csv: String(row.specialties_csv ?? ""),
+        clinics_csv: String(row.clinics_csv ?? ""),
+        verified_clinic: Number(row.verified_clinic ?? 0) === 1,
+        promo_title: row.promo_title ? String(row.promo_title) : null,
+      })),
+    };
+  }
+
+  private escapeLikePattern(value: string): string {
+    return value
+      .replace(/\\/gu, "\\\\")
+      .replace(/%/gu, "\\%")
+      .replace(/_/gu, "\\_");
+  }
+
+  private async listLegacy(db: SqlExecutor, filters: DoctorListFilters) {
     const { whereSql, args } = this.buildListWhere(filters);
     const offset = (filters.page - 1) * filters.perPage;
 
@@ -107,7 +243,13 @@ export class DoctorsReadRepository {
             doctor_id,
             source_name,
             rating_avg,
-            reviews_count,
+            CASE
+              WHEN LOWER(source_name) = 'ydoc'
+                AND rating_avg IS NULL
+                AND reviews_count >= 100
+                THEN 0
+              ELSE reviews_count
+            END AS reviews_count,
             captured_at,
             ROW_NUMBER() OVER (
               PARTITION BY doctor_id, source_name
@@ -156,9 +298,9 @@ export class DoctorsReadRepository {
       };
     }
 
-    const [specialtiesMap, clinicsMap, promotionsMap] = await Promise.all([
+    const [specialtiesMap, clinicSummaries, promotionsMap] = await Promise.all([
       this.getSpecialtiesCsv(db, doctorIds),
-      this.getClinicsCsv(db, doctorIds),
+      this.getClinicSummaries(db, doctorIds),
       this.getPromoTitles(db, doctorIds),
     ]);
 
@@ -171,7 +313,8 @@ export class DoctorsReadRepository {
         rating_avg: row.rating_avg === null ? null : Number(row.rating_avg),
         reviews_count: Number(row.reviews_count ?? 0),
         specialties_csv: specialtiesMap.get(String(row.id)) ?? "",
-        clinics_csv: clinicsMap.get(String(row.id)) ?? "",
+        clinics_csv: clinicSummaries.get(String(row.id))?.names.join(",") ?? "",
+        verified_clinic: clinicSummaries.get(String(row.id))?.verified ?? false,
         promo_title: promotionsMap.get(String(row.id)) ?? null,
       })),
     };
@@ -252,7 +395,13 @@ export class DoctorsReadRepository {
             source_name,
             source_page_url,
             rating_avg,
-            reviews_count,
+            CASE
+              WHEN LOWER(source_name) = 'ydoc'
+                AND rating_avg IS NULL
+                AND reviews_count >= 100
+                THEN 0
+              ELSE reviews_count
+            END AS reviews_count,
             captured_at,
             ROW_NUMBER() OVER (
               PARTITION BY source_name
@@ -295,7 +444,6 @@ export class DoctorsReadRepository {
         FROM promotions p
         INNER JOIN clinics c ON c.id = p.clinic_id
         WHERE p.is_active = 1
-          AND (p.ends_at IS NULL OR date(p.ends_at) >= date('now'))
           AND p.is_hidden = 0
           AND c.is_hidden = 0
           AND c.opt_out = 0
@@ -327,6 +475,9 @@ export class DoctorsReadRepository {
     if (filters.q) {
       const includeClinicQuery = !isExcludedCatalogQuery(filters.q);
       const queryConditions = [
+        `
+          d.slug LIKE ?
+        `,
         `
           d.normalized_name LIKE ?
         `,
@@ -362,7 +513,7 @@ export class DoctorsReadRepository {
           ${queryConditions.join("\n          OR ")}
         )
       `);
-      args.push(`%${filters.q}%`, `%${filters.q}%`);
+      args.push(`%${filters.q}%`, `%${filters.q}%`, `%${filters.q}%`);
       if (includeClinicQuery) {
         args.push(`%${filters.q}%`);
       }
@@ -433,10 +584,15 @@ export class DoctorsReadRepository {
     );
   }
 
-  private async getClinicsCsv(db: SqlExecutor, doctorIds: string[]) {
+  private async getClinicSummaries(db: SqlExecutor, doctorIds: string[]) {
     const result = await db.execute({
       sql: `
-        SELECT dc.doctor_id, c.name, c.address
+        SELECT
+          dc.doctor_id,
+          c.name,
+          c.address,
+          dc.verification_status,
+          dc.verified_on_clinic_site
         FROM doctor_clinics dc
         INNER JOIN clinics c ON c.id = dc.clinic_id
         WHERE dc.doctor_id IN (${this.placeholders(doctorIds.length)})
@@ -449,23 +605,30 @@ export class DoctorsReadRepository {
       args: doctorIds,
     });
 
-    const grouped = new Map<string, string[]>();
+    const grouped = new Map<string, ClinicSummary>();
     for (const row of result.rows) {
-      const doctorId = String(row.doctor_id);
-      const clinics = grouped.get(doctorId) ?? [];
-      const clinicName = String(row.name);
-      if (
-        isMinskClinicAddress(row.address ? String(row.address) : null) &&
-        !clinics.includes(clinicName)
-      ) {
-        clinics.push(clinicName);
+      if (!isMinskClinicAddress(row.address ? String(row.address) : null)) {
+        continue;
       }
-      grouped.set(doctorId, clinics);
+
+      const doctorId = String(row.doctor_id);
+      const summary = grouped.get(doctorId) ?? { names: [], verified: false };
+      const clinicName = String(row.name);
+      if (!summary.names.includes(clinicName)) {
+        summary.names.push(clinicName);
+      }
+
+      if (
+        Number(row.verified_on_clinic_site ?? 0) === 1 ||
+        String(row.verification_status ?? "") === "official_source"
+      ) {
+        summary.verified = true;
+      }
+
+      grouped.set(doctorId, summary);
     }
 
-    return new Map(
-      Array.from(grouped.entries(), ([doctorId, clinics]) => [doctorId, clinics.join(",")]),
-    );
+    return grouped;
   }
 
   private async getPromoTitles(db: SqlExecutor, doctorIds: string[]) {
@@ -478,7 +641,6 @@ export class DoctorsReadRepository {
         WHERE dc.doctor_id IN (${this.placeholders(doctorIds.length)})
           AND dc.is_active = 1
           AND p.is_active = 1
-          AND (p.ends_at IS NULL OR date(p.ends_at) >= date('now'))
           AND p.is_hidden = 0
           AND c.is_hidden = 0
           AND c.opt_out = 0

@@ -4,8 +4,10 @@ import path from "node:path";
 
 import type { WorkerBindings } from "../src/env";
 import { ensureDbReady } from "../src/lib/db";
+import { refreshDoctorReadModels } from "../src/repositories/read-model-refresh";
 import { IngestService } from "../src/services/ingest-service";
 import type { SourceBatch, SourceBatchEnvelope } from "../src/types/ingest";
+import { withDbRetry } from "./lib/db-retry";
 import { loadRootEnvFiles } from "./lib/load-root-env";
 
 type RuntimeEnv = WorkerBindings & {
@@ -215,13 +217,20 @@ async function main() {
 
   for (let index = 0; index < chunkedBatches.length; index += 1) {
     const batch = chunkedBatches[index];
-    const result = await service.ingest(
-      client,
+    const result = await withDbRetry(
+      () =>
+        service.ingest(
+          client,
+          {
+            batch_count: 1,
+            sources: [batch],
+          },
+          { githubRunId: null },
+        ),
       {
-        batch_count: 1,
-        sources: [batch],
+        attempts: 3,
+        baseDelayMs: 800,
       },
-      { githubRunId: null },
     );
 
     totals.processed_batches += result.processed_batches;
@@ -244,6 +253,23 @@ async function main() {
         2,
       ),
     );
+  }
+
+  if (totals.inserted + totals.updated > 0) {
+    try {
+      const readModelResult = await withDbRetry(
+        () => refreshDoctorReadModels(client, { chunkSize: 150 }),
+        { attempts: 2, baseDelayMs: 1000 },
+      );
+      console.log(JSON.stringify({ readModels: readModelResult }, null, 2));
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          event: "read_model_refresh_skipped",
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
   }
 
   console.log(JSON.stringify({ totals }, null, 2));

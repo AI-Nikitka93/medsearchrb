@@ -30,6 +30,13 @@ export function PrimaryButton({
   style = "primary",
   ...props
 }: PrimaryButtonProps) {
+  const content =
+    typeof children === "string" || typeof children === "number" ? (
+      <span className="truncate">{children}</span>
+    ) : (
+      children
+    );
+
   return (
     <button
       type={type}
@@ -44,7 +51,7 @@ export function PrimaryButton({
       {...props}
     >
       {leadingIcon}
-      <span className="truncate">{children}</span>
+      {content}
       {trailingIcon}
     </button>
   );

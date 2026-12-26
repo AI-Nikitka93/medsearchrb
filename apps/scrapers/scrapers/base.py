@@ -49,15 +49,17 @@ class BaseScraper(ABC):
         self.config = config
         self.report = ScrapeReport(source=self.source_name, status="started")
         self.source_settings = config.source_config.get(self.source_name, {})
+        self._robots_crawl_delay_seconds: float | None = None
 
     def scrape(self) -> SourceBatch:
         self.report.started_at = utc_now_iso()
         try:
-            if not self._robots_allow():
+            if not self.robots_allows():
                 self.report.status = "skipped_by_robots"
                 self.report.notes.append("robots.txt forbids one of the configured paths")
                 return self.empty_batch()
 
+            self.polite_sleep()
             batch = self.collect()
             self.report.status = "ok"
             self.report.finished_at = utc_now_iso()
@@ -92,6 +94,42 @@ class BaseScraper(ABC):
     def normalize_space(self, value: str | None) -> str:
         return re.sub(r"\s+", " ", (value or "")).strip()
 
+    def get_selectors(self, key_path: str) -> list[str]:
+        source_selectors = self.config.selectors.get(self.source_name, {})
+        keys = key_path.split('.')
+        current = source_selectors
+        for k in keys:
+            if isinstance(current, dict):
+                current = current.get(k)
+            else:
+                current = None
+                break
+        
+        if current is None:
+            return []
+            
+        if isinstance(current, str):
+            return [current]
+        if isinstance(current, list):
+            return current
+        return []
+
+    def select(self, soup, key_path: str, default: str | None = None):
+        selectors = self.get_selectors(key_path)
+        if not selectors and default:
+            selectors = [default]
+        if not selectors:
+            return []
+        return soup.select(", ".join(selectors))
+
+    def select_one(self, soup, key_path: str, default: str | None = None):
+        selectors = self.get_selectors(key_path)
+        if not selectors and default:
+            selectors = [default]
+        if not selectors:
+            return None
+        return soup.select_one(", ".join(selectors))
+
     def unique_urls(self, urls: Iterable[str]) -> list[str]:
         seen: set[str] = set()
         unique: list[str] = []
@@ -109,15 +147,24 @@ class BaseScraper(ABC):
 
     def polite_sleep(self) -> None:
         crawl_delay_seconds = self.source_settings.get("crawl_delay_seconds")
+        robots_crawl_delay = self._robots_crawl_delay_seconds
+
         if isinstance(crawl_delay_seconds, (int, float)) and crawl_delay_seconds > 0:
-            time.sleep(float(crawl_delay_seconds))
+            delay = max(float(crawl_delay_seconds), robots_crawl_delay or 0.0)
+            time.sleep(delay)
             return
 
         min_delay_seconds = self.source_settings.get("min_delay_seconds")
         max_delay_seconds = self.source_settings.get("max_delay_seconds")
         if isinstance(min_delay_seconds, (int, float)) and isinstance(max_delay_seconds, (int, float)):
-            low = max(0.0, float(min_delay_seconds))
+            low = max(0.0, float(min_delay_seconds), robots_crawl_delay or 0.0)
             high = max(low, float(max_delay_seconds))
+            time.sleep(high if low == high else random.uniform(low, high))
+            return
+
+        if robots_crawl_delay and robots_crawl_delay > 0:
+            low = max(self.config.min_delay_seconds, robots_crawl_delay)
+            high = max(low, self.config.max_delay_seconds)
             time.sleep(high if low == high else random.uniform(low, high))
             return
 
@@ -208,7 +255,8 @@ class BaseScraper(ABC):
             return False
         return True
 
-    def _robots_allow(self) -> bool:
+    def robots_allows(self) -> bool:
+        self._robots_crawl_delay_seconds = None
         parser = urllib.robotparser.RobotFileParser()
         parser.set_url(self.absolute_url("/robots.txt"))
         try:
@@ -228,6 +276,10 @@ class BaseScraper(ABC):
         except Exception as exc:  # noqa: BLE001
             self.report.notes.append(f"robots_read_failed:{exc}")
             return False
+
+        crawl_delay = parser.crawl_delay(self.config.user_agent)
+        if isinstance(crawl_delay, (int, float)) and crawl_delay > 0:
+            self._robots_crawl_delay_seconds = float(crawl_delay)
 
         seed_urls = self.allowed_seed_urls or (self.base_url,)
         for url in seed_urls:

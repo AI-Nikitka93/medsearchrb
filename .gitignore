@@ -20,3 +20,7 @@ build/
 
 .wrangler/
 .codex-tmp/
+.playwright-cli/
+.playwright-mcp/
+apps/miniapp/public/data/*.20*.json
+output/playwright/page-*.yml

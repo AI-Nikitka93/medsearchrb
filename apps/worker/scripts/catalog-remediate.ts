@@ -5,6 +5,10 @@ import type { Client } from "@libsql/client/web";
 
 import type { WorkerBindings } from "../src/env";
 import { ensureDbReady } from "../src/lib/db";
+import {
+  parseRemediateArgs,
+  type RemediateOptions,
+} from "./lib/catalog-remediate-options";
 import { loadRootEnvFiles } from "./lib/load-root-env";
 import { CatalogWriteRepository } from "../src/repositories/catalog-write-repository";
 import { sha256 } from "../src/utils/hash";
@@ -17,16 +21,6 @@ import {
 type RuntimeEnv = WorkerBindings & {
   TURSO_DATABASE_URL: string;
   TURSO_AUTH_TOKEN: string;
-};
-
-type RemediateOptions = {
-  dryRun: boolean;
-  groupLimit: number;
-  groupOffset: number;
-  mergeLimit: number;
-  orphanLimit: number;
-  normalizedName?: string;
-  skipOrphans: boolean;
 };
 
 type DuplicateGroupRow = {
@@ -91,39 +85,6 @@ type MergeDecision = {
   reason: string;
   score: number;
 };
-
-function parseArgs(): RemediateOptions {
-  const args = process.argv.slice(2);
-  const readIntArg = (flag: string, fallback: number) => {
-    const index = args.indexOf(flag);
-    if (index === -1 || !args[index + 1]) {
-      return fallback;
-    }
-
-    const parsed = Number.parseInt(args[index + 1], 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  };
-
-  const readStringArg = (flag: string) => {
-    const index = args.indexOf(flag);
-    if (index === -1 || !args[index + 1]) {
-      return undefined;
-    }
-
-    const value = normalizeText(args[index + 1]);
-    return value || undefined;
-  };
-
-  return {
-    dryRun: args.includes("--dry-run"),
-    groupLimit: readIntArg("--group-limit", 40),
-    groupOffset: readIntArg("--group-offset", 0),
-    mergeLimit: readIntArg("--merge-limit", 25),
-    orphanLimit: readIntArg("--orphan-limit", 40),
-    normalizedName: readStringArg("--normalized-name"),
-    skipOrphans: args.includes("--skip-orphans"),
-  };
-}
 
 function loadRootEnv(): RuntimeEnv {
   if (process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN) {
@@ -639,7 +600,7 @@ async function restoreOrphanClinicLinks(
 }
 
 async function main() {
-  const options = parseArgs();
+  const options = parseRemediateArgs(process.argv.slice(2));
   const env = loadRootEnv();
   const client = await ensureDbReady(env);
   const repo = new CatalogWriteRepository();

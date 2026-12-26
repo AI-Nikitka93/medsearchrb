@@ -6,9 +6,11 @@ import {
 } from "../repositories/doctors-read-repository";
 import {
   countNameTokens,
+  decodeEscapedUnicode,
   isMedicalClinicName,
   isMedicalSpecialtyName,
   isMinskClinicAddress,
+  slugify,
 } from "../utils/normalize";
 
 export class DoctorsService {
@@ -24,7 +26,7 @@ export class DoctorsService {
 
         const specialties = String(row.specialties_csv ?? "")
           .split(",")
-          .map((item) => item.trim())
+          .map((item) => decodeEscapedUnicode(item).trim())
           .filter((item) => item && isMedicalSpecialtyName(item));
 
         const clinics = String(row.clinics_csv ?? "")
@@ -44,6 +46,7 @@ export class DoctorsService {
           clinics,
           rating_avg: row.rating_avg === null ? null : Number(row.rating_avg),
           reviews_count: row.reviews_count === null ? 0 : Number(row.reviews_count),
+          verified_clinic: row.verified_clinic,
           promo_title: row.promo_title ? String(row.promo_title) : null,
         };
       })
@@ -114,8 +117,11 @@ export class DoctorsService {
         (item) =>
           isMedicalClinicName(item.name) && isMinskClinicAddress(item.address),
       );
+    const uniqueMedicalClinics = Array.from(
+      new Map(medicalClinics.map((item) => [item.id, item])).values(),
+    );
 
-    if (medicalClinics.length === 0) {
+    if (uniqueMedicalClinics.length === 0) {
       return null;
     }
 
@@ -166,11 +172,13 @@ export class DoctorsService {
       reviews_count: aggregatedReview.reviewsCount,
       specialties: medicalSpecialties.map((item) => ({
         id: String(item.id),
-        slug: String(item.slug),
-        name: String(item.name),
+        slug: /^u[0-9a-fA-F]{4}/.test(String(item.slug))
+          ? `${slugify(decodeEscapedUnicode(String(item.name)), "specialty")}-${String(item.id).slice(0, 8)}`
+          : String(item.slug),
+        name: decodeEscapedUnicode(String(item.name)),
         is_primary: Number(item.is_primary ?? 0) === 1,
       })),
-      clinics: medicalClinics,
+      clinics: uniqueMedicalClinics,
       reviews: reviews.map((item) => ({
         source_name: String(item.source_name),
         source_page_url: String(item.source_page_url),
@@ -178,24 +186,34 @@ export class DoctorsService {
         reviews_count: Number(item.reviews_count ?? 0),
         captured_at: String(item.captured_at),
       })),
-      promotions: promotions.map((item) => ({
-        id: String(item.id),
-        title: String(item.title),
-        source_url: String(item.source_url),
-        ends_at: item.ends_at ? String(item.ends_at) : null,
-        clinic: {
-          id: String(item.clinic_id),
-          slug: String(item.clinic_slug),
-          name: String(item.clinic_name),
-        },
-        clinic_address: item.clinic_address ? String(item.clinic_address) : null,
-      })).filter((item) => isMinskClinicAddress(item.clinic_address)).map((item) => ({
-        id: item.id,
-        title: item.title,
-        source_url: item.source_url,
-        ends_at: item.ends_at,
-        clinic: item.clinic,
-      })),
+      promotions: Array.from(
+        new Map(
+          promotions
+            .map((item) => ({
+              id: String(item.id),
+              title: String(item.title),
+              source_url: String(item.source_url),
+              ends_at: item.ends_at ? String(item.ends_at) : null,
+              clinic: {
+                id: String(item.clinic_id),
+                slug: String(item.clinic_slug),
+                name: String(item.clinic_name),
+              },
+              clinic_address: item.clinic_address ? String(item.clinic_address) : null,
+            }))
+            .filter((item) => isMinskClinicAddress(item.clinic_address))
+            .map((item) => [
+              item.id,
+              {
+                id: item.id,
+                title: item.title,
+                source_url: item.source_url,
+                ends_at: item.ends_at,
+                clinic: item.clinic,
+              },
+            ]),
+        ).values(),
+      ),
     };
   }
 }

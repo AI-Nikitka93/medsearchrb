@@ -84,6 +84,13 @@ jobs:
           --batch-file "$HOME/.local/share/MedsearchRB/scraper/batches/latest-source-batch.json"
           --chunk-size 50
 
+      - name: Refresh doctor read models
+        if: ${{ inputs.scope != 'diagnostics' && inputs.scope != 'retry-medavenu' }}
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm --prefix apps/worker run db:refresh-read-models
+
       - name: Make recent MedAvenue delivery failures eligible for retry
         if: ${{ inputs.scope == 'retry-medavenu' }}
         working-directory: apps/worker

@@ -15,8 +15,13 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Medsearch Mini App",
-  description: "Telegram Mini App для поиска врачей Минска",
+  metadataBase: new URL("https://ai-nikitka93.github.io/medsearchrb/"),
+  title: {
+    default: "Каталог врачей и клиник Минска",
+    template: "%s | Medsearch",
+  },
+  description:
+    "Каталог врачей и клиник Минска: специальности, места приёма и ссылки на источники.",
   authors: [{ name: "Nikita", url: "https://t.me/AI_Nikitka93" }],
   creator: "AI_Nikitka93",
 };

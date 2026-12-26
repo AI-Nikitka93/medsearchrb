@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 
 import type { WorkerBindings } from "./env";
+import { ensureDbReady, probeDatabase } from "./lib/db";
 import api from "./routes/api";
 import internal from "./routes/internal";
 import telegram from "./routes/telegram";
@@ -24,7 +25,7 @@ function currentMinskDate() {
 function allowedOrigins(env: WorkerBindings): string[] {
   const raw =
     env.ALLOWED_ORIGINS ??
-    "https://ai-nikitka93.github.io,https://medsearch-minsk-miniapp.pages.dev,http://localhost:3000,http://127.0.0.1:3000";
+    "https://ai-nikitka93.github.io,https://medsearch-minsk-miniapp.vercel.app,https://medsearch-minsk-miniapp.pages.dev,http://localhost:3000,http://127.0.0.1:3000";
 
   return raw
     .split(",")
@@ -42,6 +43,10 @@ function isAllowedOrigin(origin: string, env: WorkerBindings): boolean {
     }
 
     if (host.endsWith(".medsearch-minsk-miniapp.pages.dev")) {
+      return true;
+    }
+
+    if (host === "medsearch-minsk-miniapp.vercel.app") {
       return true;
     }
 
@@ -82,6 +87,28 @@ app.get("/health", (c) =>
   }),
 );
 
+app.get("/ready", async (c) => {
+  try {
+    const client = await ensureDbReady(c.env);
+    await probeDatabase(client);
+
+    return c.json({
+      ok: true,
+      service: "medsearchrb-api",
+      checks: { database: "ok" },
+    });
+  } catch {
+    return c.json(
+      {
+        ok: false,
+        service: "medsearchrb-api",
+        checks: { database: "unavailable" },
+      },
+      503,
+    );
+  }
+});
+
 app.route("/api/v1", api);
 app.route("/internal", internal);
 app.route("/telegram", telegram);
@@ -117,27 +144,11 @@ app.onError((error, c) => {
 
 export default {
   fetch: app.fetch,
-  scheduled(controller: ScheduledController, env: WorkerBindings, ctx: ExecutionContext) {
-    const scheduledAt = new Date(controller.scheduledTime);
-    const runDailyAudit =
-      controller.cron === "*/20 * * * *" &&
-      scheduledAt.getUTCHours() === 0 &&
-      scheduledAt.getUTCMinutes() === 0;
-
-    ctx.waitUntil((async () => {
-      try {
-        await promotionChannelService.dispatchPending(env);
-      } catch (error) {
+  scheduled(_controller: ScheduledController, env: WorkerBindings, ctx: ExecutionContext) {
+    ctx.waitUntil(
+      promotionChannelService.dispatchPending(env).catch((error) => {
         console.error("promotion_channel_cron_error", error);
-      }
-
-      if (runDailyAudit) {
-        try {
-          await promotionChannelService.auditPostedPromotions(env);
-        } catch (error) {
-          console.error("promotion_channel_audit_cron_error", error);
-        }
-      }
-    })());
+      }),
+    );
   },
 };

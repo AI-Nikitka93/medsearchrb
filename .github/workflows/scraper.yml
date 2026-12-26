@@ -121,6 +121,12 @@ jobs:
           --batch-file "$HOME/.local/share/MedsearchRB/scraper/batches/latest-source-batch.json"
           --chunk-size 100
 
+      - name: Refresh doctor read models
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm --prefix apps/worker run db:refresh-read-models
+
       - name: Verify live doctor total
         run: |
           python - <<'PY'
@@ -128,7 +134,7 @@ jobs:
           import urllib.request
 
           request = urllib.request.Request(
-              "https://medsearchrb-api.aiomdurman.workers.dev/api/v1/doctors?page=1&per_page=1",
+              "https://medsearchrb-api.aiartnikitka93.workers.dev/api/v1/doctors?page=1&per_page=1",
               headers={"User-Agent": "MedsearchRB-GitHubActions/1.0"},
           )
 

@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const SNAPSHOT_NAME_PATTERN =
-  /^(catalog|catalog-overview|catalog-list|promotions)\.([a-z0-9]+)\.json$/u;
+const SNAPSHOT_NAME_PATTERN = /^(catalog|catalog-overview|catalog-list|promotions)\.([a-z0-9]+)\.json$/u;
 const SNAPSHOT_STEMS = [
   "catalog",
   "catalog-overview",
