@@ -8,28 +8,6 @@ remote_snapshot_file="data/catalog-overview.json"
 miniapp_root="$repo_root/apps/miniapp"
 expected_base_path="${NEXT_PUBLIC_BASE_PATH:-/medsearchrb}"
 
-resolve_python() {
-  if command -v python >/dev/null 2>&1; then
-    echo "python"
-    return 0
-  fi
-
-  if command -v python3 >/dev/null 2>&1; then
-    echo "python3"
-    return 0
-  fi
-
-  if command -v py >/dev/null 2>&1; then
-    echo "py -3"
-    return 0
-  fi
-
-  echo "No Python interpreter found in PATH" >&2
-  exit 1
-}
-
-python_cmd="$(resolve_python)"
-
 cleanup() {
   git -C "$repo_root" worktree remove "$publish_dir" --force >/dev/null 2>&1 || true
   rm -rf "$publish_dir"
@@ -70,6 +48,14 @@ if ! miniapp_bundle_uses_expected_base_path; then
   exit 1
 fi
 
+publish_signatures="$(
+  node "$miniapp_root/scripts/lib/publish-signature.mjs" \
+    "$miniapp_root" \
+    "$miniapp_root/out/data"
+)"
+local_app_hash="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).appHash)' "$publish_signatures")"
+local_catalog_hash="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).catalogHash)' "$publish_signatures")"
+
 extract_generated_at() {
   local file_path="$1"
 
@@ -78,20 +64,15 @@ extract_generated_at() {
     return 0
   fi
 
-  eval "$python_cmd" - "$file_path" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-try:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-print(str(payload.get("generated_at", "")))
-PY
+  node -e '
+    const fs = require("node:fs");
+    try {
+      const payload = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      process.stdout.write(String(payload?.generated_at ?? ""));
+    } catch {
+      process.stdout.write("");
+    }
+  ' "$file_path"
 }
 
 timestamp_to_epoch() {
@@ -102,47 +83,42 @@ timestamp_to_epoch() {
     return 0
   fi
 
-  eval "$python_cmd" - "$timestamp" <<'PY'
-from datetime import datetime
-import sys
-
-value = sys.argv[1]
-try:
-    print(int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()))
-except Exception:
-    print(0)
-PY
+  node -e '
+    const timestamp = Date.parse(process.argv[1]);
+    process.stdout.write(`${Number.isFinite(timestamp) ? Math.floor(timestamp / 1000) : 0}\n`);
+  ' "$timestamp"
 }
 
-if git -C "$repo_root" ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
-  git -C "$repo_root" fetch origin gh-pages --depth=1
+remote_gh_pages_ref="$(git -C "$repo_root" ls-remote --heads origin refs/heads/gh-pages)"
+if [[ -n "$remote_gh_pages_ref" ]]; then
+  git -C "$repo_root" fetch --no-tags --depth=1 origin refs/heads/gh-pages:refs/remotes/origin/gh-pages
   git -C "$repo_root" worktree add --detach "$publish_dir" refs/remotes/origin/gh-pages
 else
   git -C "$repo_root" worktree add --detach "$publish_dir" HEAD
   git -C "$publish_dir" checkout --orphan gh-pages
 fi
 
-find "$publish_dir" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-cp -a "$repo_root/apps/miniapp/out/." "$publish_dir/"
-touch "$publish_dir/.nojekyll"
-
-local_generated_at="$(extract_generated_at "$repo_root/apps/miniapp/out/$remote_snapshot_file")"
+local_generated_at="$(extract_generated_at "$miniapp_root/out/$remote_snapshot_file")"
 
 remote_generated_at=""
-if git -C "$repo_root" ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
-  remote_generated_at="$((git -C "$repo_root" show "refs/remotes/origin/gh-pages:$remote_snapshot_file" 2>/dev/null || true) | eval "$python_cmd" - <<'PY'
-import json
-import sys
-
-try:
-    payload = json.load(sys.stdin)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-print(str(payload.get("generated_at", "")))
-PY
-)"
+if [[ -n "$remote_gh_pages_ref" ]]; then
+  remote_generated_at="$(
+    {
+      git -C "$repo_root" show "refs/remotes/origin/gh-pages:$remote_snapshot_file" 2>/dev/null || true
+    } | node -e '
+      let input = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", (chunk) => { input += chunk; });
+      process.stdin.on("end", () => {
+        try {
+          const payload = JSON.parse(input);
+          process.stdout.write(String(payload?.generated_at ?? ""));
+        } catch {
+          process.stdout.write("");
+        }
+      });
+    '
+  )"
 fi
 
 local_epoch="$(timestamp_to_epoch "$local_generated_at")"
@@ -155,6 +131,30 @@ if [[ "$remote_epoch" -gt "$local_epoch" ]]; then
   exit 0
 fi
 
+if [[ -n "$remote_gh_pages_ref" ]]; then
+  remote_app_hash="$(git -C "$repo_root" show -s --format=%B refs/remotes/origin/gh-pages | sed -n 's/^Medsearch-App-Hash: //p' | tail -n 1)"
+  remote_catalog_hash="$(git -C "$repo_root" show -s --format=%B refs/remotes/origin/gh-pages | sed -n 's/^Medsearch-Catalog-Hash: //p' | tail -n 1)"
+
+  if [[ "$remote_app_hash" == "$local_app_hash" && "$remote_catalog_hash" == "$local_catalog_hash" ]]; then
+    refresh_after_seconds=72000
+    remote_age_seconds=$((local_epoch - remote_epoch))
+
+    if [[ "$remote_epoch" -gt 0 && "$remote_age_seconds" -ge 0 && "$remote_age_seconds" -lt "$refresh_after_seconds" ]]; then
+      echo "NO_SEMANTIC_CHANGES_TO_PUBLISH"
+      echo "app_hash=$local_app_hash"
+      echo "catalog_hash=$local_catalog_hash"
+      echo "remote_snapshot_age_seconds=$remote_age_seconds"
+      exit 0
+    fi
+
+    echo "UNCHANGED_CONTENT_REFRESHING_SNAPSHOT_TIMESTAMP"
+  fi
+fi
+
+find "$publish_dir" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+cp -a "$repo_root/apps/miniapp/out/." "$publish_dir/"
+touch "$publish_dir/.nojekyll"
+
 git -C "$publish_dir" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git -C "$publish_dir" config user.name "github-actions[bot]"
 git -C "$publish_dir" add -A
@@ -165,10 +165,8 @@ if git -C "$publish_dir" diff --cached --quiet; then
 fi
 
 git -C "$publish_dir" commit \
-  -m "deploy: publish mini app to gh-pages" \
-  -m "Constraint: keep Mini App freshness on the stable GitHub Pages host instead of failed Cloudflare deploys." \
-  -m "Rejected: leaving review and promo workflows red because of an unrelated hosting token failure." \
-  -m "Directive: publish the current apps/miniapp/out export to gh-pages for Telegram-safe hosting." \
-  -m "Not-tested: I did not validate every GitHub Actions race condition across simultaneous workflow publishes."
+  -m "deploy: publish validated Mini App to gh-pages" \
+  -m "Medsearch-App-Hash: $local_app_hash" \
+  -m "Medsearch-Catalog-Hash: $local_catalog_hash"
 
-git -C "$publish_dir" push origin +HEAD:refs/heads/gh-pages
+git -C "$publish_dir" push origin HEAD:refs/heads/gh-pages

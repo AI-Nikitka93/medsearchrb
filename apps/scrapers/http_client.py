@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import random
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 from curl_cffi import requests as cffi_requests
@@ -67,10 +70,15 @@ class HttpClient:
             status_code = response.status_code
             if status_code == 429:
                 retry_after = self._parse_retry_after(response.headers.get("Retry-After"))
-                if attempt >= self._config.max_attempts:
-                    raise ScraperHttpError(f"GET {url} returned HTTP 429 too many times")
-                self._backoff(attempt, retry_after)
-                continue
+                retry_hint = (
+                    f"; source asks to retry after {retry_after}s"
+                    if retry_after is not None
+                    else ""
+                )
+                raise ScraperHttpError(
+                    f"GET {url} returned HTTP 429; stopping this source run "
+                    f"to respect the rate limit{retry_hint}"
+                )
 
             if status_code >= 500:
                 if attempt >= self._config.max_attempts:
@@ -97,13 +105,34 @@ class HttpClient:
         time.sleep(delay)
 
     @staticmethod
-    def _parse_retry_after(value: str | None) -> int | None:
+    def _parse_retry_after(value: str | None, *, now: datetime | None = None) -> int | None:
         if not value:
             return None
-        try:
-            return int(value)
-        except ValueError:
+
+        normalized = value.strip()
+        if not normalized:
             return None
+
+        try:
+            delay_seconds = int(normalized)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(normalized)
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+            if retry_at.tzinfo is None:
+                return None
+
+            current_time = now or datetime.now(timezone.utc)
+            if current_time.tzinfo is None:
+                current_time = current_time.replace(tzinfo=timezone.utc)
+            else:
+                current_time = current_time.astimezone(timezone.utc)
+
+            return max(0, math.ceil((retry_at - current_time).total_seconds()))
+
+        return delay_seconds if delay_seconds >= 0 else None
 
     def _allow_insecure_tls(self, url: str) -> bool:
         host = urlparse(url).hostname or ""

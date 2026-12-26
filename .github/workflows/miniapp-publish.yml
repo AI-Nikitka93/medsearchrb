@@ -1,6 +1,13 @@
 name: miniapp-publish
 
 on:
+  workflow_dispatch:
+    inputs:
+      force_publish:
+        description: "Bypass the 20-hour cooldown and publish immediately"
+        type: boolean
+        required: false
+        default: false
   workflow_run:
     workflows:
       - doctor-catalog-sync
@@ -16,6 +23,7 @@ on:
       - main
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -24,33 +32,103 @@ concurrency:
 
 jobs:
   publish:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
     steps:
+      - name: Enforce catalog publication cooldown
+        id: publish_window
+        env:
+          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_publish == true }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PUBLISHED_OVERVIEW_URL: https://ai-nikitka93.github.io/medsearchrb/data/catalog-overview.json
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+
+          const cooldownMs = 20 * 60 * 60 * 1000;
+          const now = Date.now();
+          const outputPath = process.env.GITHUB_OUTPUT;
+          const setDecision = (shouldPublish, reason) => {
+            fs.appendFileSync(outputPath, `should_publish=${shouldPublish}\n`);
+            console.log(`::notice::Mini App publish ${shouldPublish ? "allowed" : "skipped"}: ${reason}`);
+          };
+
+          if (process.env.FORCE_PUBLISH === "true") {
+            setDecision(true, "force_publish requested via workflow_dispatch");
+            process.exit(0);
+          }
+
+          try {
+            const repository = process.env.GITHUB_REPOSITORY;
+            const currentRunId = Number(process.env.GITHUB_RUN_ID);
+            const failedRunsUrl = `https://api.github.com/repos/${repository}/actions/workflows/miniapp-publish.yml/runs?status=failure&per_page=20`;
+            const failedRunsResponse = await fetch(failedRunsUrl, {
+              headers: {
+                Accept: "application/vnd.github+json",
+                Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                "X-GitHub-Api-Version": "2026-03-10",
+              },
+              cache: "no-store",
+              signal: AbortSignal.timeout(10_000),
+            });
+
+            if (!failedRunsResponse.ok) {
+              setDecision(false, `could not check recent publish failures (HTTP ${failedRunsResponse.status})`);
+            } else {
+              const failedRunsPayload = await failedRunsResponse.json();
+              const latestFailedRun = (failedRunsPayload.workflow_runs ?? [])
+                .filter((run) => Number(run.id) !== currentRunId)
+                .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))[0];
+              const latestFailureAgeMs = latestFailedRun
+                ? now - Date.parse(latestFailedRun.created_at)
+                : null;
+
+              if (latestFailedRun && (!Number.isFinite(latestFailureAgeMs) || latestFailureAgeMs < -5 * 60 * 1000)) {
+                setDecision(false, "could not verify the latest failed publish run time");
+              } else if (latestFailedRun && latestFailureAgeMs < cooldownMs) {
+                setDecision(false, "a publication attempt failed within the last 20 hours");
+              } else {
+                const overviewUrl = new URL(process.env.PUBLISHED_OVERVIEW_URL);
+                overviewUrl.searchParams.set("cooldown_check", String(now));
+                const response = await fetch(overviewUrl, {
+                  cache: "no-store",
+                  signal: AbortSignal.timeout(10_000),
+                });
+
+                if (response.status === 404) {
+                  setDecision(true, "no catalog has been published yet");
+                } else if (!response.ok) {
+                  setDecision(false, `published catalog check returned HTTP ${response.status}`);
+                } else {
+                  const overview = await response.json();
+                  const generatedAt = Date.parse(overview.generated_at);
+                  const ageMs = now - generatedAt;
+
+                  if (!Number.isFinite(generatedAt) || ageMs < -5 * 60 * 1000) {
+                    setDecision(false, "published catalog timestamp is invalid or in the future");
+                  } else if (ageMs < cooldownMs) {
+                    setDecision(false, "a catalog was published within the last 20 hours");
+                  } else {
+                    setDecision(true, "the published catalog is at least 20 hours old");
+                  }
+                }
+              }
+            }
+          } catch {
+            setDecision(false, "could not verify the published catalog; failing closed to protect quotas");
+          }
+          NODE
+
       - name: Checkout default branch
+        if: steps.publish_window.outputs.should_publish == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
 
-      - name: Respect the 20-hour publication cooldown
-        id: publish_window
-        run: |
-          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
-            git fetch origin gh-pages --depth=1
-            last_publication="$(git show -s --format=%ct FETCH_HEAD)"
-            age_seconds="$(( $(date -u +%s) - last_publication ))"
-            if (( age_seconds < 72000 )); then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Skipping publish: the last Pages update was less than 20 hours ago."
-              exit 0
-            fi
-          fi
-          echo "skip=false" >> "$GITHUB_OUTPUT"
-
       - name: Setup Node
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -58,7 +136,7 @@ jobs:
           cache-dependency-path: apps/miniapp/package-lock.json
 
       - name: Validate catalog credentials
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
@@ -69,19 +147,20 @@ jobs:
           fi
 
       - name: Install Mini App dependencies
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         run: npm --prefix apps/miniapp ci --no-audit --prefer-offline
 
       - name: Build static Mini App and live catalog snapshot
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         env:
           NEXT_PUBLIC_BASE_PATH: /medsearchrb
+          NEXT_PUBLIC_API_BASE_URL: https://medsearchrb-api.aiartnikitka93.workers.dev
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: npm --prefix apps/miniapp run build
 
       - name: Validate exported catalog before publish
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         working-directory: apps/miniapp
         run: |
           node --input-type=module <<'NODE'
@@ -199,7 +278,7 @@ jobs:
           NODE
 
       - name: Publish validated export to gh-pages
-        if: steps.publish_window.outputs.skip != 'true'
+        if: steps.publish_window.outputs.should_publish == 'true'
         env:
           NEXT_PUBLIC_BASE_PATH: /medsearchrb
         run: bash scripts/publish-miniapp-gh-pages.sh

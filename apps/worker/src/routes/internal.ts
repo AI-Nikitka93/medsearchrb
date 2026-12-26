@@ -56,9 +56,9 @@ internal.post("/ingest/source-batch", async (c) => {
   });
 
   return c.json({
-    ok: true,
+    ok: result.errors === 0,
     result,
-  });
+  }, result.errors === 0 ? 200 : 422);
 });
 
 internal.post("/notifications/promotions/flush", async (c) => {

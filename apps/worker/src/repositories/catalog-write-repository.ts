@@ -118,6 +118,28 @@ export class CatalogWriteRepository {
     return result.rows[0] ?? null;
   }
 
+  async findClinicSources(db: SqlExecutor, sourceName: string, externalKeys: string[]) {
+    const uniqueKeys = [...new Set(externalKeys.filter(Boolean))];
+    const rows = [];
+    const batchSize = 200;
+
+    for (let offset = 0; offset < uniqueKeys.length; offset += batchSize) {
+      const keys = uniqueKeys.slice(offset, offset + batchSize);
+      const placeholders = keys.map(() => "?").join(", ");
+      const result = await db.execute({
+        sql: `
+          SELECT external_key, clinic_id
+          FROM clinic_sources
+          WHERE source_name = ? AND external_key IN (${placeholders})
+        `,
+        args: [sourceName, ...keys],
+      });
+      rows.push(...result.rows);
+    }
+
+    return rows;
+  }
+
   async findClinicCandidate(
     db: SqlExecutor,
     normalizedName: string,

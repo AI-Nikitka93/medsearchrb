@@ -26,21 +26,6 @@ function SearchIcon() {
   );
 }
 
-function SubmitIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 20 20"
-      className="size-4 stroke-current"
-      fill="none"
-      strokeWidth="1.8"
-    >
-      <path d="M4.75 10h9.5" />
-      <path d="m10.75 4.75 4.5 5.25-4.5 5.25" />
-    </svg>
-  );
-}
-
 export function SearchInput({
   value,
   onChange,
@@ -64,7 +49,7 @@ export function SearchInput({
         <input
           id={inputId}
           aria-label="Поиск врача, специальности или клиники"
-          className="w-full min-w-0 bg-transparent text-sm text-text outline-none placeholder:text-hint"
+          className="w-full min-w-0 bg-transparent text-sm text-text outline-none placeholder:text-hint text-ellipsis overflow-hidden whitespace-nowrap"
           value={value}
           onChange={(event: ChangeEvent<HTMLInputElement>) =>
             onChange(event.target.value)
@@ -78,7 +63,9 @@ export function SearchInput({
         type="submit"
         style="primary"
       >
-        <SubmitIcon />
+        <span aria-hidden="true" className="text-xl leading-none text-current">
+          →
+        </span>
       </PrimaryButton>
     </form>
   );

@@ -127,6 +127,42 @@ const NON_MEDICAL_CLINIC_PATTERNS = [
   /умная ветеринар/u,
 ];
 
+const CYRILLIC_MAP = {
+  а: "a",
+  б: "b",
+  в: "v",
+  г: "g",
+  д: "d",
+  е: "e",
+  ё: "e",
+  ж: "zh",
+  з: "z",
+  и: "i",
+  й: "y",
+  к: "k",
+  л: "l",
+  м: "m",
+  н: "n",
+  о: "o",
+  п: "p",
+  р: "r",
+  с: "s",
+  т: "t",
+  у: "u",
+  ф: "f",
+  х: "h",
+  ц: "ts",
+  ч: "ch",
+  ш: "sh",
+  щ: "sch",
+  ы: "y",
+  э: "e",
+  ю: "yu",
+  я: "ya",
+  ь: "",
+  ъ: "",
+};
+
 function normalizeSpecialtyName(value) {
   return String(value ?? "")
     .trim()
@@ -135,8 +171,38 @@ function normalizeSpecialtyName(value) {
     .replace(/\s+/g, " ");
 }
 
+function decodeEscapedUnicode(value) {
+  return String(value ?? "").replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
+function normalizeHumanText(value) {
+  return decodeEscapedUnicode(value).replace(/\s+/g, " ").trim();
+}
+
+function slugify(value, fallback = "item") {
+  const normalized = normalizeSpecialtyName(value)
+    .split("")
+    .map((char) => CYRILLIC_MAP[char] ?? char)
+    .join("")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  return normalized || fallback;
+}
+
+function normalizeSpecialtySlug(value, name, id) {
+  const rawSlug = String(value ?? "").trim();
+  if (!/^u[0-9a-fA-F]{4}/.test(rawSlug)) {
+    return rawSlug || `${slugify(name, "specialty")}-${String(id).slice(0, 8)}`;
+  }
+
+  return `${slugify(name, "specialty")}-${String(id).slice(0, 8)}`;
+}
+
 function isMedicalSpecialtyName(value) {
-  const normalized = normalizeSpecialtyName(value);
+  const normalized = normalizeSpecialtyName(normalizeHumanText(value));
   if (!normalized) {
     return false;
   }
@@ -321,7 +387,13 @@ const visibleDoctorsResult = await executeQuery(`
       doctor_id,
       source_name,
       rating_avg,
-      reviews_count,
+      CASE
+        WHEN LOWER(source_name) = 'ydoc'
+          AND rating_avg IS NULL
+          AND reviews_count >= 100
+          THEN 0
+        ELSE reviews_count
+      END AS reviews_count,
       captured_at,
       ROW_NUMBER() OVER (
         PARTITION BY doctor_id, source_name
@@ -404,6 +476,22 @@ const clinicsResult = await executeQuery(`
   ORDER BY dc.doctor_id ASC, c.name ASC
 `);
 
+const doctorSourcesResult = await executeQuery(`
+  SELECT
+    ds.doctor_id,
+    ds.source_name,
+    ds.source_url,
+    MAX(ds.last_seen_at) AS last_seen_at
+  FROM doctor_sources ds
+  INNER JOIN doctors d ON d.id = ds.doctor_id
+  LEFT JOIN clinics c ON c.id = ds.clinic_id
+  WHERE d.is_hidden = 0
+    AND d.opt_out = 0
+    AND (ds.clinic_id IS NULL OR (c.is_hidden = 0 AND c.opt_out = 0))
+  GROUP BY ds.doctor_id, ds.source_name, ds.source_url
+  ORDER BY ds.doctor_id ASC, ds.source_name ASC, ds.source_url ASC
+`);
+
 const reviewsResult = await executeQuery(`
   WITH ranked_reviews AS (
     SELECT
@@ -411,7 +499,13 @@ const reviewsResult = await executeQuery(`
       r.source_name,
       r.source_page_url,
       r.rating_avg,
-      r.reviews_count,
+      CASE
+        WHEN LOWER(r.source_name) = 'ydoc'
+          AND r.rating_avg IS NULL
+          AND r.reviews_count >= 100
+          THEN 0
+        ELSE r.reviews_count
+      END AS reviews_count,
       r.captured_at,
       ROW_NUMBER() OVER (
         PARTITION BY r.doctor_id, r.source_name
@@ -490,16 +584,21 @@ const promotionsResult = await executeQuery(`
 
 const specialtiesByDoctorId = new Map();
 for (const row of specialtiesResult.rows) {
-  if (!isMedicalSpecialtyName(row.name)) {
+  const specialtyName = normalizeHumanText(row.name);
+  if (!isMedicalSpecialtyName(specialtyName)) {
     continue;
   }
 
   const doctorId = String(row.doctor_id);
   const current = specialtiesByDoctorId.get(doctorId) ?? [];
+  if (current.some((item) => item.id === String(row.id) || item.name === specialtyName)) {
+    continue;
+  }
+
   current.push({
     id: String(row.id),
-    slug: String(row.slug),
-    name: String(row.name),
+    slug: normalizeSpecialtySlug(row.slug, specialtyName, row.id),
+    name: specialtyName,
     is_primary: Number(row.is_primary ?? 0) === 1,
   });
   specialtiesByDoctorId.set(doctorId, current);
@@ -516,8 +615,13 @@ for (const row of clinicsResult.rows) {
 
   const doctorId = String(row.doctor_id);
   const current = clinicsByDoctorId.get(doctorId) ?? [];
+  const clinicId = String(row.clinic_id);
+  if (current.some((item) => item.id === clinicId)) {
+    continue;
+  }
+
   current.push({
-    id: String(row.clinic_id),
+    id: clinicId,
     slug: String(row.clinic_slug),
     name: String(row.clinic_name),
     address: row.address ? String(row.address) : null,
@@ -545,6 +649,22 @@ for (const row of clinicsResult.rows) {
   clinicsByDoctorId.set(doctorId, current);
 }
 
+const sourcesByDoctorId = new Map();
+for (const row of doctorSourcesResult.rows) {
+  if (!row.source_url) {
+    continue;
+  }
+
+  const doctorId = String(row.doctor_id);
+  const current = sourcesByDoctorId.get(doctorId) ?? [];
+  current.push({
+    source_name: String(row.source_name),
+    source_url: String(row.source_url),
+    last_seen_at: row.last_seen_at ? String(row.last_seen_at) : null,
+  });
+  sourcesByDoctorId.set(doctorId, current);
+}
+
 const reviewsByDoctorId = new Map();
 for (const row of reviewsResult.rows) {
   const doctorId = String(row.doctor_id);
@@ -570,8 +690,13 @@ for (const row of doctorPromotionsResult.rows) {
 
   const doctorId = String(row.doctor_id);
   const current = doctorPromotionsByDoctorId.get(doctorId) ?? [];
+  const promotionId = String(row.id);
+  if (current.some((item) => item.id === promotionId)) {
+    continue;
+  }
+
   current.push({
-    id: String(row.id),
+    id: promotionId,
     title: String(row.title),
     source_url: String(row.source_url),
     ends_at: row.ends_at ? String(row.ends_at) : null,
@@ -607,6 +732,7 @@ const doctors = visibleDoctorsResult.rows
       reviews_count: Number(row.reviews_count ?? 0),
       specialties: specialtiesByDoctorId.get(doctorId) ?? [],
       clinics: clinicsByDoctorId.get(doctorId) ?? [],
+      sources: sourcesByDoctorId.get(doctorId) ?? [],
       reviews: reviewsByDoctorId.get(doctorId) ?? [],
       promotions: doctorPromotionsByDoctorId.get(doctorId) ?? [],
     };
@@ -689,6 +815,11 @@ const doctorsListPayload = {
     clinics: doctor.clinics.map((item) => item.name),
     rating_avg: doctor.rating_avg,
     reviews_count: doctor.reviews_count,
+    verified_clinic: doctor.clinics.some(
+      (clinic) =>
+        clinic.verified_on_clinic_site ||
+        clinic.verification_status === "official_source",
+    ),
     promo_title: doctor.promotions[0]?.title ?? null,
   })),
 };

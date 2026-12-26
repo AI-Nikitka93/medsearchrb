@@ -129,7 +129,7 @@ export function normalizeText(value: string | null | undefined): string {
     return "";
   }
 
-  return value
+  return decodeEscapedUnicode(value)
     .trim()
     .toLowerCase()
     .replace(/\s+/g, " ")
@@ -139,10 +139,16 @@ export function normalizeText(value: string | null | undefined): string {
 }
 
 function collapseHumanText(value: string | null | undefined): string {
-  return String(value ?? "")
+  return decodeEscapedUnicode(value)
     .replace(/\s+/gu, " ")
     .replace(/[«»"]/gu, "")
     .trim();
+}
+
+export function decodeEscapedUnicode(value: string | null | undefined): string {
+  return String(value ?? "").replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
 }
 
 function normalizeLocationText(value: string | null | undefined): string {

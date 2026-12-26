@@ -58,6 +58,12 @@ jobs:
           --all
           --max-failures 3
 
+      - name: Refresh doctor read models
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm --prefix apps/worker run db:refresh-read-models
+
       - name: Summarize clinic health
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -84,6 +90,12 @@ jobs:
             process.exit(1);
           });
           "
+
+      - name: Prune historical run logs
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm --prefix apps/worker run db:maintain -- --apply
 
       - name: Skip Mini App publish
         run: |

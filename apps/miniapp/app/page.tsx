@@ -1,5 +1,5 @@
 import { CatalogApp } from "@/components/catalog-app";
 
 export default function Page() {
-  return <CatalogApp initialScreen="list" />;
+  return <CatalogApp initialScreen="home" />;
 }

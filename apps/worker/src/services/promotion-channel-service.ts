@@ -126,6 +126,7 @@ export class PromotionChannelService {
     private readonly repo = new NotificationOutboxRepository(),
     private readonly batchLimit = 10,
     private readonly promotionAi = new PromotionAiService(),
+    private readonly sendDelayMs = 2000,
   ) {}
 
   async dispatchPending(env: WorkerBindings): Promise<PromotionDispatchResult> {
@@ -293,6 +294,11 @@ export class PromotionChannelService {
           receipt,
         );
         result.sent += 1;
+
+        // Pace sends to avoid Telegram 429 Too Many Requests during batch flushes
+        if (this.sendDelayMs > 0 && event !== events[events.length - 1]) {
+          await new Promise((resolve) => setTimeout(resolve, this.sendDelayMs));
+        }
       } catch (error) {
         const reason = this.sanitizeDispatchError(error);
         await this.repo.markFailed(

@@ -63,20 +63,21 @@ export class IngestService {
     for (const batch of sourceBatches) {
       const report = batch.report;
       if (!report || report.status !== "ok" || report.source !== batch.source) {
-        totals.skipped += 1;
+        const reportFailure = !report
+          ? "missing_report"
+          : report.status !== "ok"
+            ? "scrape_not_successful"
+            : "source_mismatch";
         console.warn(
           "ingest_batch_skipped",
           JSON.stringify({
             source: batch.source,
             reportSource: report?.source ?? null,
             reportStatus: report?.status ?? null,
-            reason: !report
-              ? "missing_report"
-              : report.status !== "ok"
-                ? "scrape_not_successful"
-                : "source_mismatch",
+            reason: reportFailure,
           }),
         );
+        totals.skipped += 1;
         continue;
       }
 
@@ -119,6 +120,35 @@ export class IngestService {
         for (const clinic of batch.clinics) {
           const clinicId = await this.upsertClinic(tx, clinic, counts);
           clinicMap.set(clinic.external_id, clinicId);
+        }
+
+        const referencedClinicExternalIds = new Set<string>();
+        for (const doctor of batch.doctors) {
+          for (const clinicExternalId of doctor.clinic_external_ids) {
+            referencedClinicExternalIds.add(clinicExternalId);
+          }
+          for (const clinicLink of doctor.clinic_links) {
+            referencedClinicExternalIds.add(clinicLink.clinic_external_id);
+          }
+        }
+        for (const promotion of batch.promotions) {
+          if (promotion.clinic_external_id) {
+            referencedClinicExternalIds.add(promotion.clinic_external_id);
+          }
+        }
+
+        const unresolvedClinicExternalIds = [...referencedClinicExternalIds].filter(
+          (clinicExternalId) => !clinicMap.has(clinicExternalId),
+        );
+        if (unresolvedClinicExternalIds.length > 0) {
+          const sourceRows = await this.repo.findClinicSources(
+            tx,
+            batch.source,
+            unresolvedClinicExternalIds,
+          );
+          for (const sourceRow of sourceRows) {
+            clinicMap.set(String(sourceRow.external_key), String(sourceRow.clinic_id));
+          }
         }
 
         const doctorMap = new Map<string, string>();

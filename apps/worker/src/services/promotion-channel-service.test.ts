@@ -22,7 +22,7 @@ const env = {
 const payload = {
   promotion_id: "promotion-1",
   title: "Скидка на обследование",
-  description_short: "Предложение и условия из источника",
+  description_short: "Предложение и подробные условия проведения акции в клинике на декабрь 2026 года.",
   source_url: "https://clinic.example/promo",
   ends_at: "2026-12-31",
   published_at: "2026-10-20",
@@ -127,7 +127,7 @@ test("a generic promotion heading is deferred when it has no offer details", asy
     assert.equal(result.sent, 0);
     assert.equal(result.skipped, 1);
     assert.equal(requested, false);
-    const failedCall = calls.find((call) => call.method === "markFailed");
+    const failedCall = calls.find((call) => call.method === "markDiscarded");
     assert.ok(failedCall);
     assert.match(String(failedCall.args[2]), /Generic promotion title/);
   } finally {
@@ -135,12 +135,13 @@ test("a generic promotion heading is deferred when it has no offer details", asy
   }
 });
 
-test("a promotion without current date evidence is discarded instead of retrying forever", async () => {
+test("an undated promotion without detailed offer conditions is discarded", async () => {
   const { repository, calls } = makeRepository({
     getPromotionChannelPayload: async () => ({
       ...payload,
       ends_at: null,
       published_at: null,
+      description_short: "Краткое описание без условий.",
     }),
   });
   let requested = false;
@@ -150,7 +151,7 @@ test("a promotion without current date evidence is discarded instead of retrying
   });
 
   try {
-    const service = new PromotionChannelService(repository, 10, {} as PromotionAiService);
+    const service = new PromotionChannelService(repository, 10, {} as PromotionAiService, 0);
     const result = await service.dispatchPendingWithClient({} as Client, env);
 
     assert.equal(result.sent, 0);
@@ -158,7 +159,7 @@ test("a promotion without current date evidence is discarded instead of retrying
     assert.equal(requested, false);
     const discardedCall = calls.find((call) => call.method === "markDiscarded");
     assert.ok(discardedCall);
-    assert.match(String(discardedCall.args[2]), /no current published\/expiry date evidence/);
+    assert.match(String(discardedCall.args[2]), /no detailed offer conditions/);
     assert.equal(calls.some((call) => call.method === "markFailed"), false);
   } finally {
     restoreFetch();
@@ -167,8 +168,8 @@ test("a promotion without current date evidence is discarded instead of retrying
 
 test("offers from one article share one source-page check", async () => {
   const offers = [
-    { ...payload, promotion_id: "promotion-1", title: "Offer one" },
-    { ...payload, promotion_id: "promotion-2", title: "Offer two" },
+    { ...payload, promotion_id: "promotion-1", title: "Первое предложение клиники" },
+    { ...payload, promotion_id: "promotion-2", title: "Второе предложение клиники" },
   ];
   let payloadIndex = 0;
   const { repository } = makeRepository({
@@ -184,7 +185,10 @@ test("offers from one article share one source-page check", async () => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url === payload.source_url) {
       sourceFetches += 1;
-      return new Response("Current offers are available", { status: 200 });
+      return new Response(
+        `Первое предложение клиники. Второе предложение клиники. ${payload.description_short}`,
+        { status: 200 },
+      );
     }
 
     telegramSends += 1;
@@ -199,6 +203,7 @@ test("offers from one article share one source-page check", async () => {
       repository,
       10,
       { isAvailable: () => false } as unknown as PromotionAiService,
+      0,
     );
     const result = await service.dispatchPendingWithClient({} as Client, env);
 
@@ -259,7 +264,10 @@ test("a promotion update edits its existing channel post instead of sending a du
   const restoreFetch = replaceFetch(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (url === payload.source_url) {
-      return new Response("Offer and conditions remain available", { status: 200 });
+      return new Response(
+        `${payload.title}. ${payload.description_short}`,
+        { status: 200 },
+      );
     }
 
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
@@ -275,6 +283,7 @@ test("a promotion update edits its existing channel post instead of sending a du
       repository,
       10,
       { isAvailable: () => false } as unknown as PromotionAiService,
+      0,
     );
     const result = await service.dispatchPendingWithClient({} as Client, env);
 
@@ -283,7 +292,7 @@ test("a promotion update edits its existing channel post instead of sending a du
     assert.equal(requests.length, 1);
     assert.match(requests[0].url, /api\.telegram\.org\/bot.*\/editMessageText$/);
     assert.equal(requests[0].body.message_id, delivery.message_id);
-    assert.match(String(requests[0].body.text), /Предложение и условия из источника/);
+    assert.match(String(requests[0].body.text), /Предложение и подробные условия проведения акции/);
     assert.equal(calls.some((call) => call.method === "markSuperseded"), true);
   } finally {
     restoreFetch();

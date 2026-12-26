@@ -10,12 +10,12 @@
 :root {
   color-scheme: light dark;
 
-  --tg-theme-bg-color: Canvas;
-  --tg-theme-text-color: CanvasText;
-  --tg-theme-hint-color: GrayText;
-  --tg-theme-link-color: LinkText;
-  --tg-theme-button-color: AccentColor;
-  --tg-theme-button-text-color: AccentColorText;
+  --tg-theme-bg-color: #f7f8fa;
+  --tg-theme-text-color: #111827;
+  --tg-theme-hint-color: #6b7280;
+  --tg-theme-link-color: #007aff;
+  --tg-theme-button-color: #007aff;
+  --tg-theme-button-text-color: #ffffff;
   --tg-theme-secondary-bg-color: color-mix(in srgb, Canvas 92%, CanvasText 8%);
   --tg-theme-header-bg-color: color-mix(in srgb, Canvas 94%, CanvasText 6%);
   --tg-theme-bottom-bar-bg-color: color-mix(in srgb, Canvas 90%, CanvasText 10%);

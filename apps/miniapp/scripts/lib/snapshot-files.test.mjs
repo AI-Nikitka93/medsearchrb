@@ -23,7 +23,7 @@ function writeSnapshotSet(directory, version) {
   }
 }
 
-test("removes only obsolete versioned snapshots after validating the current set", () => {
+test("prunes obsolete catalog versions and preserves unrelated files", () => {
   const directory = createTempDirectory();
   try {
     const currentVersion = "20261023t154000000z";
@@ -33,10 +33,12 @@ test("removes only obsolete versioned snapshots after validating the current set
     fs.writeFileSync(path.join(directory, "notes.json"), "{}");
     fs.mkdirSync(path.join(directory, "catalog.20261021t154000000z.json"));
 
-    assert.equal(
-      pruneObsoleteVersionedSnapshots(directory, currentVersion),
-      SNAPSHOT_STEMS.length,
+    const removedCount = pruneObsoleteVersionedSnapshots(
+      directory,
+      currentVersion,
     );
+
+    assert.equal(removedCount, SNAPSHOT_STEMS.length);
     for (const stem of SNAPSHOT_STEMS) {
       assert.equal(
         fs.existsSync(path.join(directory, `${stem}.${currentVersion}.json`)),
@@ -59,19 +61,23 @@ test("removes only obsolete versioned snapshots after validating the current set
   }
 });
 
-test("refuses pruning if any file in the current snapshot set is missing", () => {
+test("refuses to prune old versions if the current snapshot set is incomplete", () => {
   const directory = createTempDirectory();
   try {
     writeSnapshotSet(directory, "20261022t154000000z");
-    for (const stem of SNAPSHOT_STEMS.slice(0, -1)) {
-      fs.writeFileSync(
-        path.join(directory, `${stem}.20261023t154000000z.json`),
-        "{}",
-      );
-    }
+    fs.writeFileSync(path.join(directory, "catalog.20261023t154000000z.json"), "{}");
+    fs.writeFileSync(
+      path.join(directory, "catalog-overview.20261023t154000000z.json"),
+      "{}",
+    );
+    fs.writeFileSync(
+      path.join(directory, "catalog-list.20261023t154000000z.json"),
+      "{}",
+    );
 
     assert.throws(
-      () => pruneObsoleteVersionedSnapshots(directory, "20261023t154000000z"),
+      () =>
+        pruneObsoleteVersionedSnapshots(directory, "20261023t154000000z"),
       /promotions\.20261023t154000000z\.json is missing/u,
     );
     assert.equal(

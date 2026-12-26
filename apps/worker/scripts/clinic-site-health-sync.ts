@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { WorkerBindings } from "../src/env";
 import { ensureDbReady } from "../src/lib/db";
+import { withDbRetry } from "./lib/db-retry";
 import { loadRootEnvFiles } from "./lib/load-root-env";
 
 type RuntimeEnv = WorkerBindings & {
@@ -158,6 +159,7 @@ async function fetchClinicSite(url: string): Promise<HealthCheckResult> {
         "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
       },
       redirect: "follow",
+      signal: AbortSignal.timeout(12_000),
     });
   } catch (error) {
     return {
@@ -309,7 +311,24 @@ async function main() {
     args.push(options.limit);
   }
 
-  const result = await client.execute({ sql, args });
+  const result = await withDbRetry(
+    () => client.execute({ sql, args }),
+    {
+      attempts: 4,
+      baseDelayMs: 600,
+      onRetry: (error, attempt, delayMs) => {
+        console.warn(
+          JSON.stringify({
+            event: "clinic_health_db_retry",
+            stage: "select_clinics",
+            attempt,
+            delayMs,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      },
+    },
+  );
   const clinics = result.rows as unknown as ClinicRow[];
 
   const totals = {
@@ -322,7 +341,9 @@ async function main() {
     closed_signal: 0,
     fetch_failed: 0,
     hidden: 0,
+    db_errors: 0,
   };
+  let consecutiveDbErrors = 0;
 
   console.log(
     JSON.stringify(
@@ -360,78 +381,121 @@ async function main() {
       ? "closed_or_invalid"
       : clinic.verification_status ?? "unverified";
 
-    const tx = await client.transaction("write");
     try {
-      await tx.execute({
-        sql: `
-          UPDATE clinics
-          SET site_url = CASE
-                WHEN ? IS NOT NULL AND ? NOT LIKE 'https://ydoc.by/%' THEN ?
-                ELSE site_url
-              END,
-              site_health_status = ?,
-              site_last_checked_at = ?,
-              site_last_http_status = ?,
-              site_last_error = ?,
-              site_failure_count = ?,
-              site_last_final_url = ?,
-              verification_status = ?,
-              official_last_verified_at = CASE
-                WHEN ? IN ('healthy', 'redirected_external') THEN ?
-                ELSE official_last_verified_at
-              END,
-              official_verification_notes = ?,
-              is_hidden = CASE
-                WHEN ? = 1 THEN 1
-                ELSE is_hidden
-              END,
-              updated_at = ?
-          WHERE id = ?
-        `,
-        args: [
-          check.finalUrl,
-          check.finalUrl,
-          check.finalUrl,
-          check.healthStatus,
-          finishedAt,
-          check.httpStatus,
-          check.errorMessage,
-          nextFailureCount,
-          check.finalUrl,
-          nextVerificationStatus,
-          check.healthStatus,
-          finishedAt,
-          check.note ?? check.errorMessage,
-          shouldHide ? 1 : 0,
-          finishedAt,
-          clinic.clinic_id,
-        ],
-      });
+      await withDbRetry(
+        async () => {
+          const tx = await client.transaction("write");
+          try {
+            await tx.execute({
+              sql: `
+                UPDATE clinics
+                SET site_url = CASE
+                      WHEN ? IS NOT NULL AND ? NOT LIKE 'https://ydoc.by/%' THEN ?
+                      ELSE site_url
+                    END,
+                    site_health_status = ?,
+                    site_last_checked_at = ?,
+                    site_last_http_status = ?,
+                    site_last_error = ?,
+                    site_failure_count = ?,
+                    site_last_final_url = ?,
+                    verification_status = ?,
+                    official_last_verified_at = CASE
+                      WHEN ? IN ('healthy', 'redirected_external') THEN ?
+                      ELSE official_last_verified_at
+                    END,
+                    official_verification_notes = ?,
+                    is_hidden = CASE
+                      WHEN ? = 1 THEN 1
+                      ELSE is_hidden
+                    END,
+                    updated_at = ?
+                WHERE id = ?
+              `,
+              args: [
+                check.finalUrl,
+                check.finalUrl,
+                check.finalUrl,
+                check.healthStatus,
+                finishedAt,
+                check.httpStatus,
+                check.errorMessage,
+                nextFailureCount,
+                check.finalUrl,
+                nextVerificationStatus,
+                check.healthStatus,
+                finishedAt,
+                check.note ?? check.errorMessage,
+                shouldHide ? 1 : 0,
+                finishedAt,
+                clinic.clinic_id,
+              ],
+            });
 
-      await tx.execute({
-        sql: `
-          INSERT INTO clinic_verification_runs (
-            id, clinic_id, source_name, source_type, status, checked_url,
-            matched_doctors_count, conflict_count, notes, started_at, finished_at, created_at
-          )
-          VALUES (?, ?, 'clinic-site-health-sync', 'official_site', ?, ?, 0, 0, ?, ?, ?, ?)
-        `,
-        args: [
-          verificationRunId,
-          clinic.clinic_id,
-          check.healthStatus,
-          clinic.site_url,
-          check.note ?? check.errorMessage,
-          startedAt,
-          finishedAt,
-          startedAt,
-        ],
-      });
+            await tx.execute({
+              sql: `
+                INSERT INTO clinic_verification_runs (
+                  id, clinic_id, source_name, source_type, status, checked_url,
+                  matched_doctors_count, conflict_count, notes, started_at, finished_at, created_at
+                )
+                VALUES (?, ?, 'clinic-site-health-sync', 'official_site', ?, ?, 0, 0, ?, ?, ?, ?)
+              `,
+              args: [
+                verificationRunId,
+                clinic.clinic_id,
+                check.healthStatus,
+                clinic.site_url,
+                check.note ?? check.errorMessage,
+                startedAt,
+                finishedAt,
+                startedAt,
+              ],
+            });
 
-      await tx.commit();
+            await tx.commit();
+          } catch (error) {
+            await tx.rollback().catch(() => undefined);
+            throw error;
+          }
+        },
+        {
+          attempts: 4,
+          baseDelayMs: 600,
+          onRetry: (error, attempt, delayMs) => {
+            console.warn(
+              JSON.stringify({
+                event: "clinic_health_db_retry",
+                stage: "persist_clinic",
+                clinic_id: clinic.clinic_id,
+                attempt,
+                delayMs,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+          },
+        },
+      );
+      consecutiveDbErrors = 0;
     } catch (error) {
-      await tx.rollback();
-      throw error;
+      totals.db_errors += 1;
+      consecutiveDbErrors += 1;
+      console.error(
+        JSON.stringify({
+          event: "clinic_health_db_error",
+          clinic_id: clinic.clinic_id,
+          clinic: clinic.clinic_name,
+          consecutive_db_errors: consecutiveDbErrors,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      if (consecutiveDbErrors > 5) {
+        throw new Error(
+          `Aborting clinic-site-health-sync after ${consecutiveDbErrors} consecutive DB errors`,
+          { cause: error },
+        );
+      }
+      await sleep(350);
+      continue;
     }
 
     totals[check.healthStatus] += 1;
@@ -459,6 +523,9 @@ async function main() {
   }
 
   console.log(JSON.stringify({ totals }, null, 2));
+  if (totals.scanned > 0 && totals.db_errors / totals.scanned > 0.1) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {
