@@ -109,6 +109,30 @@ function extractAiText(payload: unknown): string {
     return direct;
   }
 
+  // OpenAI-compatible Workers AI response envelope (e.g. Gemma 4 / Qwen 3.8)
+  if (Array.isArray(record.choices) && record.choices.length > 0) {
+    const first = record.choices[0];
+    if (first && typeof first === "object") {
+      const choice = first as Record<string, unknown>;
+      const msg = choice.message as Record<string, unknown> | undefined;
+      if (typeof msg?.content === "string" && msg.content.trim()) {
+        return msg.content;
+      }
+      if (Array.isArray(msg?.content)) {
+        const joined = msg.content
+          .map((part) => (typeof part === "string" ? part : (part as { text?: string })?.text ?? ""))
+          .filter(Boolean)
+          .join("\n");
+        if (joined.trim()) {
+          return joined;
+        }
+      }
+      if (typeof choice.text === "string" && choice.text.trim()) {
+        return choice.text;
+      }
+    }
+  }
+
   const candidates = [record.output, record.messages, record.content, record.generated_text];
   for (const candidate of candidates) {
     if (!Array.isArray(candidate)) {

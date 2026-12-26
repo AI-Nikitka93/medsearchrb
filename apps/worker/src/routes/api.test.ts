@@ -279,3 +279,52 @@ test("edge cache never caches non-200 or POST requests", async () => {
   );
   assert.equal(calls, 3);
 });
+
+test("search understanding parses OpenAI-compatible choices[0].message.content responses", async () => {
+  const env = makeEnv({
+    AI_SEARCH_RATE_LIMITER: {
+      limit: async () => ({ success: true }),
+    },
+    AI: {
+      run: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                intent: "problem",
+                normalized_query: "болит спина нужен невролог",
+                mapped_specialties: ["Невролог"],
+                suggested_terms: ["невролог"],
+                confidence: 0.92,
+                reason: "Подходит невролог.",
+              }),
+            },
+          },
+        ],
+      }),
+    } as unknown as Ai,
+  });
+
+  const response = await api.request(
+    "/search/understand",
+    {
+      method: "POST",
+      headers: {
+        "CF-Connecting-IP": "203.0.113.10",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ q: "болит спина нужен невролог" }),
+    },
+    env,
+  );
+  const body = (await response.json()) as {
+    intent: string;
+    mapped_specialties: string[];
+    confidence: number;
+  };
+
+  assert.equal(response.status, 200);
+  assert.equal(body.intent, "problem");
+  assert.deepEqual(body.mapped_specialties, ["Невролог"]);
+  assert.equal(body.confidence, 0.92);
+});
