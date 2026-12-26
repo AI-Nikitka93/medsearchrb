@@ -6,8 +6,8 @@
   "vars": {
     "APP_ENV": "production",
     "API_VERSION": "v1",
-    "AI_PROMO_MODEL": "@cf/meta/llama-3.1-8b-instruct",
-    "AI_SEARCH_MODEL": "@cf/meta/llama-3.1-8b-instruct",
+    "AI_PROMO_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+    "AI_SEARCH_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "GROQ_PROMO_MODEL": "qwen/qwen3-32b",
     "GROQ_PROMO_FALLBACK_MODEL": "llama-3.1-8b-instant",
     "GROQ_SEARCH_MODEL": "qwen/qwen3-32b",

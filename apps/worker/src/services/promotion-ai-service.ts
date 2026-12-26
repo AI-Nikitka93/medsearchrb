@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { WorkerBindings } from "../env";
 import { parsePromotionDate, promotionIsExpired } from "../utils/promotion-status";
 
-const DEFAULT_PROMOTION_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const DEFAULT_PROMOTION_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const DEFAULT_GROQ_PROMO_MODEL = "qwen/qwen3-32b";
 const DEFAULT_GROQ_PROMO_FALLBACK_MODEL = "llama-3.1-8b-instant";
 

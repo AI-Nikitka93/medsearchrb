@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { WorkerBindings } from "../env";
 import { normalizeText } from "../utils/normalize";
 
-const DEFAULT_SEARCH_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+const DEFAULT_SEARCH_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const DEFAULT_GROQ_SEARCH_MODEL = "qwen/qwen3-32b";
 const DEFAULT_GROQ_SEARCH_FALLBACK_MODEL = "llama-3.1-8b-instant";
 const SPECIALTY_CANONICAL_MAP: Record<string, string> = {
