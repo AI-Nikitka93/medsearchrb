@@ -1,0 +1,6 @@
+:HL["/medsearchrb/_next/static/chunks/0ztb25.ade5ws.css","style"]
+:HL["/medsearchrb/_next/static/media/83afe278b6a6bb3c-s.p.0ppem4h4u4.as.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/medsearchrb/_next/static/media/9c72aa0f40e4eef8-s.p.16wz0325sxe26.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/medsearchrb/_next/static/media/a343f882a40d2cc9-s.p.07.o8jnvxu78u.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+:HL["/medsearchrb/_next/static/media/d3fe2f289711ac3f-s.p.0w_f96cospezl.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"tree":{"name":"","param":null,"prefetchHints":16,"slots":{"children":{"name":"doctor","param":null,"prefetchHints":0,"slots":{"children":{"name":"slug","param":{"type":"d","key":"danilchik-aleksandr-sergeevich-7a68716af1","siblings":null},"prefetchHints":0,"slots":{"children":{"name":"__PAGE__","param":null,"prefetchHints":0,"slots":null}}}}}}},"staleTime":300,"buildId":"tlspgF2Sug5ZgEJeXsF-L"}

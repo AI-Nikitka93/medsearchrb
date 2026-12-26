@@ -1,0 +1,1 @@
+self.__SSG_MANIFEST=new Set(["\u002Fclinic\u002F[slug]","\u002Fdoctor\u002F[slug]"]);self.__SSG_MANIFEST_CB&&self.__SSG_MANIFEST_CB()
