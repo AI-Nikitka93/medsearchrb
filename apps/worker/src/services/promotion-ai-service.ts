@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { WorkerBindings } from "../env";
 import { parsePromotionDate, promotionIsExpired } from "../utils/promotion-status";
 
-const DEFAULT_PROMOTION_AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+const DEFAULT_PROMOTION_AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const DEFAULT_GROQ_PROMO_MODEL = "qwen/qwen3-32b";
 const DEFAULT_GROQ_PROMO_FALLBACK_MODEL = "llama-3.1-8b-instant";
 
@@ -248,7 +248,11 @@ export class PromotionAiService {
     }
     try {
       const prompt = buildPromotionAuditPrompt(input, pageText);
-      const response = await env.AI.run(model as keyof AiModels, { prompt });
+      const response = await env.AI.run(model as keyof AiModels, {
+        prompt,
+        temperature: 0,
+        max_tokens: 400,
+      });
       const text = extractAiText(response);
       const parsed = aiPromotionAuditSchema.parse(JSON.parse(extractJsonBlock(text)));
 
