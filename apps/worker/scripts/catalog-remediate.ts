@@ -9,6 +9,7 @@ import {
   parseRemediateArgs,
   type RemediateOptions,
 } from "./lib/catalog-remediate-options";
+import { withDbRetry } from "./lib/db-retry";
 import { loadRootEnvFiles } from "./lib/load-root-env";
 import { CatalogWriteRepository } from "../src/repositories/catalog-write-repository";
 import { sha256 } from "../src/utils/hash";
@@ -614,7 +615,10 @@ async function main() {
       continue;
     }
 
-    const doctors = await queryDoctorGroup(client, normalizedName);
+    const doctors = await withDbRetry(() => queryDoctorGroup(client, normalizedName), {
+      attempts: 4,
+      baseDelayMs: 600,
+    });
     if (doctors.length < 2) {
       continue;
     }
@@ -640,7 +644,10 @@ async function main() {
   let appliedMerges = 0;
   if (!options.dryRun) {
     for (const decision of decisions) {
-      await mergeDoctors(client, decision);
+      await withDbRetry(() => mergeDoctors(client, decision), {
+        attempts: 4,
+        baseDelayMs: 600,
+      });
       appliedMerges += 1;
     }
   }

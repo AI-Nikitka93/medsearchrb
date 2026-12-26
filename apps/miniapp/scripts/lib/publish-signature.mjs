@@ -128,7 +128,8 @@ export async function calculatePublishSignatures({ appRoot, catalogDir }) {
       throw new TypeError(`${fileName} must contain a JSON object`);
     }
 
-    const { generated_at: _generatedAt, ...catalogContent } = snapshot;
+    const catalogContent = { ...snapshot };
+    delete catalogContent.generated_at;
     addHashField(catalogHash, fileName, stableJson(catalogContent));
   }
 

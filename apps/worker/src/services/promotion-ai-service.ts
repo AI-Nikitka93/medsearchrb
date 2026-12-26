@@ -42,6 +42,37 @@ function extractJsonBlock(value: string) {
   return value.slice(start, end + 1);
 }
 
+function extractChoicesText(container: Record<string, unknown>): string | null {
+  if (!Array.isArray(container.choices) || container.choices.length === 0) {
+    return null;
+  }
+
+  const first = container.choices[0];
+  if (!first || typeof first !== "object") {
+    return null;
+  }
+
+  const choice = first as Record<string, unknown>;
+  const msg = choice.message as Record<string, unknown> | undefined;
+  if (typeof msg?.content === "string" && msg.content.trim()) {
+    return msg.content;
+  }
+  if (Array.isArray(msg?.content)) {
+    const joined = msg.content
+      .map((part) => (typeof part === "string" ? part : (part as { text?: string })?.text ?? ""))
+      .filter(Boolean)
+      .join("\n");
+    if (joined.trim()) {
+      return joined;
+    }
+  }
+  if (typeof choice.text === "string" && choice.text.trim()) {
+    return choice.text;
+  }
+
+  return null;
+}
+
 function extractAiText(payload: unknown): string {
   if (typeof payload === "string") {
     return payload;
@@ -62,27 +93,21 @@ function extractAiText(payload: unknown): string {
     return direct;
   }
 
-  // OpenAI-compatible Workers AI response envelope (e.g. Gemma 4 / Qwen 3.8)
-  if (Array.isArray(record.choices) && record.choices.length > 0) {
-    const first = record.choices[0];
-    if (first && typeof first === "object") {
-      const choice = first as Record<string, unknown>;
-      const msg = choice.message as Record<string, unknown> | undefined;
-      if (typeof msg?.content === "string" && msg.content.trim()) {
-        return msg.content;
-      }
-      if (Array.isArray(msg?.content)) {
-        const joined = msg.content
-          .map((part) => (typeof part === "string" ? part : (part as { text?: string })?.text ?? ""))
-          .filter(Boolean)
-          .join("\n");
-        if (joined.trim()) {
-          return joined;
-        }
-      }
-      if (typeof choice.text === "string" && choice.text.trim()) {
-        return choice.text;
-      }
+  // OpenAI-compatible Workers AI response envelope (top-level or nested under result)
+  const topChoices = extractChoicesText(record);
+  if (topChoices) {
+    return topChoices;
+  }
+
+  if (record.result && typeof record.result === "object" && !Array.isArray(record.result)) {
+    const nested = record.result as Record<string, unknown>;
+    const nestedDirect = nested.response ?? nested.output_text ?? nested.text;
+    if (typeof nestedDirect === "string" && nestedDirect.trim()) {
+      return nestedDirect;
+    }
+    const nestedChoices = extractChoicesText(nested);
+    if (nestedChoices) {
+      return nestedChoices;
     }
   }
 
