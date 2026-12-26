@@ -97,6 +97,11 @@ class CentrSnaScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
         return promotions

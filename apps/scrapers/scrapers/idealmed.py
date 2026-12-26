@@ -64,7 +64,8 @@ class IdealMedScraper(BaseScraper):
                 continue
 
             content = (
-                promo_soup.select_one(".item-page")
+                promo_soup.select_one(".content__wrap")
+                or promo_soup.select_one(".item-page")
                 or promo_soup.select_one(".content")
                 or promo_soup.select_one(".page-content")
                 or promo_soup.select_one(".entry-content")
@@ -85,6 +86,11 @@ class IdealMedScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=promo_response.url,
+                    description=self.extract_promotion_description(
+                        content or promo_soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
 

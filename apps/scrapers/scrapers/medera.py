@@ -67,6 +67,11 @@ class MederaScraper(BaseScraper):
                     url=self.absolute_url("/promotions/"),
                     clinic_external_id=clinic_external_id,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        description_node or card,
+                        description,
+                        title=title,
+                    ),
                 )
             )
 

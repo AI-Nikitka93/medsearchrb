@@ -73,6 +73,11 @@ class KlinikScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        card,
+                        text,
+                        title=title,
+                    ),
                 )
             )
 

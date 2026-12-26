@@ -206,6 +206,11 @@ class GenericPromoSiteScraper(BaseScraper):
                     valid_until=valid_until,
                     published_at=published_on,
                     source_url=detail.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 ),
             )
 

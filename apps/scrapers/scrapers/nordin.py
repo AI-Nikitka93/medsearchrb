@@ -133,7 +133,15 @@ class NordinScraper(BaseScraper):
             soup = self.soup(response.text)
             heading = soup.find("h1")
             title = self.normalize_space(heading.get_text(" ", strip=True) if heading else fallback_title)
-            content_text = self.normalize_space(soup.get_text(" ", strip=True))
+            content = (
+                soup.select_one("article")
+                or soup.select_one(".entry-content")
+                or soup.select_one(".content")
+                or soup.select_one("main")
+            )
+            content_text = self.normalize_space(
+                content.get_text(" ", strip=True) if content else soup.get_text(" ", strip=True),
+            )
             if not any(keyword in content_text.lower() for keyword in PROMO_KEYWORDS):
                 continue
             valid_until = self._find_deadline(content_text)
@@ -152,6 +160,11 @@ class NordinScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
         return promotions

@@ -89,7 +89,16 @@ class DoctorTutScraper(BaseScraper):
             soup = self.soup(detail.text)
             title_node = soup.find("h1")
             title = self.normalize_space(title_node.get_text(" ", strip=True) if title_node else fallback_title)
-            content_text = self.normalize_space(soup.get_text(" ", strip=True))
+            content = (
+                soup.select_one(".faq_answer_inner")
+                or soup.select_one("article")
+                or soup.select_one(".entry-content")
+                or soup.select_one(".content")
+                or soup.select_one("main")
+            )
+            content_text = self.normalize_space(
+                content.get_text(" ", strip=True) if content else soup.get_text(" ", strip=True),
+            )
             valid_until = self._find_deadline(content_text)
             if not self.promotion_is_active(title, content_text, valid_until):
                 continue
@@ -102,6 +111,11 @@ class DoctorTutScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=detail.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
 

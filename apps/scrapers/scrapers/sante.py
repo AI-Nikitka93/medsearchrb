@@ -72,6 +72,39 @@ class SanteScraper(BaseScraper):
             if not self.promotion_is_active(title, str(item.get("date", "")), valid_until):
                 continue
             promo_url = self.absolute_url(f"/promotions/{slug}")
+            raw_desc = next(
+                (
+                    str(item.get(key))
+                    for key in ("description", "shortDescription", "text", "body", "subtitle", "content")
+                    if item.get(key)
+                ),
+                "",
+            )
+            raw_soup = self.soup(raw_desc) if "<" in raw_desc else None
+            raw_text = raw_soup.get_text(" ", strip=True) if raw_soup is not None else raw_desc
+            description = self.extract_promotion_description(
+                raw_soup,
+                raw_text,
+                title=title,
+            )
+            try:
+                self.polite_sleep()
+                detail_resp = self.client.get_text(promo_url, referer=self.absolute_url("/promotions"))
+                detail_soup = self.soup(detail_resp.text)
+                detail_content = (
+                    detail_soup.select_one("article")
+                    or detail_soup.select_one("main")
+                    or detail_soup
+                )
+                detail_text = self.normalize_space(detail_content.get_text(" ", strip=True))
+                if not self.promotion_is_active(title, detail_text, valid_until):
+                    continue
+                description = (
+                    self.extract_promotion_description(detail_content, detail_text, title=title)
+                    or description
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.report.notes.append(f"detail_failed:{promo_url}:{exc}")
             promotions.append(
                 PromotionRecord(
                     source=self.source_name,
@@ -81,6 +114,7 @@ class SanteScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=promo_url,
+                    description=description,
                 )
             )
 

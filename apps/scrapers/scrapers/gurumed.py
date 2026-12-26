@@ -87,6 +87,11 @@ class GuruMedScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=promo_response.url,
+                    description=self.extract_promotion_description(
+                        content or promo_soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
         return promotions

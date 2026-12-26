@@ -83,6 +83,11 @@ class HappyDermScraper(BaseScraper):
                     url=promo_url,
                     clinic_external_id=clinic_external_id,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
         return promotions

@@ -173,7 +173,15 @@ class MedArtScraper(BaseScraper):
             promo_soup = self.soup(promo_response.text)
             heading = promo_soup.find(["h1", "h2"])
             normalized_title = self.normalize_space(heading.get_text()) if heading else title
-            content_text = self.normalize_space(promo_soup.get_text(" ", strip=True))
+            content = (
+                promo_soup.select_one("article")
+                or promo_soup.select_one(".entry-content")
+                or promo_soup.select_one(".content")
+                or promo_soup.select_one("main")
+            )
+            content_text = self.normalize_space(
+                content.get_text(" ", strip=True) if content else promo_soup.get_text(" ", strip=True),
+            )
             valid_until = self._find_deadline(promo_soup)
             if not self.promotion_is_active(normalized_title, content_text, valid_until):
                 continue
@@ -186,6 +194,11 @@ class MedArtScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     valid_until=valid_until,
                     source_url=promo_response.url,
+                    description=self.extract_promotion_description(
+                        content or promo_soup,
+                        content_text,
+                        title=normalized_title,
+                    ),
                 )
             )
         return promotions

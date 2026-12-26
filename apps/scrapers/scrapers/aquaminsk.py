@@ -173,6 +173,11 @@ class AquaMinskScraper(BaseScraper):
                     clinic_external_id=clinic_external_id,
                     published_at=published_value,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
 

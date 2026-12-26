@@ -94,6 +94,143 @@ class BaseScraper(ABC):
     def normalize_space(self, value: str | None) -> str:
         return re.sub(r"\s+", " ", (value or "")).strip()
 
+    def _trim_promotion_description(self, value: str, max_length: int) -> str:
+        normalized = self.normalize_space(value)
+        if len(normalized) <= max_length:
+            return normalized.rstrip(" ,;:")
+        clipped = normalized[:max_length]
+        # Prefer ending on a complete sentence (avoiding common Russian abbreviations and initials).
+        abbrev_re = re.compile(r"(?:\bул|\bг|\bд|\bк|\bруб|\bтел|\bсм|\bмин|\bдр|\bт\.д|\bт\.п)\.$", re.IGNORECASE)
+        initial_re = re.compile(r"(?<![А-ЯЁа-яё])[А-ЯЁ]\.$")
+        for match in reversed(list(re.finditer(r"[.!?](?=\s|$)", clipped))):
+            end_pos = match.end()
+            if end_pos < 120:
+                break
+            candidate = clipped[:end_pos].strip()
+            if not abbrev_re.search(candidate) and not initial_re.search(candidate):
+                return candidate
+        # Otherwise cut on a word boundary so prices and Russian words are not sliced.
+        word_end = clipped.rfind(" ")
+        if word_end >= max(40, int(max_length * 0.5)):
+            clipped = clipped[:word_end]
+        return clipped.rstrip(" ,.;:-—–•")
+
+    _CHROME_TAGS = frozenset(
+        {"header", "nav", "footer", "aside", "script", "style", "noscript", "form", "button", "select", "menu"}
+    )
+    _CHROME_ATTR_RE = re.compile(
+        r"(?:^|[\s_-])(?:header|navbar|nav|menu|sidebar|footer|breadcrumb|breadcrumbs|cookie|modal|popup|social|social-share|share-buttons|ya-share|dropdown|callback|copyright)(?:$|[\s_-])",
+        re.IGNORECASE,
+    )
+
+    def _is_in_chrome_region(self, node) -> bool:
+        current = node
+        while current is not None and getattr(current, "name", None):
+            tag_name = current.name.lower()
+            if tag_name in self._CHROME_TAGS:
+                return True
+            if tag_name not in {"html", "body", "main", "article"}:
+                attrs = getattr(current, "attrs", {}) or {}
+                classes = " ".join(attrs.get("class") or []) if isinstance(attrs.get("class"), list) else str(attrs.get("class") or "")
+                el_id = str(attrs.get("id") or "")
+                if self._CHROME_ATTR_RE.search(classes) or self._CHROME_ATTR_RE.search(el_id):
+                    return True
+            current = getattr(current, "parent", None)
+        return False
+
+    def _extract_clean_fallback_text(self, container, content_text: str | None) -> str:
+        raw_fallback = ""
+        if container is not None and hasattr(container, "select"):
+            clone = BeautifulSoup(str(container), "html.parser")
+            for tag in list(clone.find_all(True)):
+                if tag.parent is None:
+                    continue
+                tag_name = tag.name.lower()
+                if tag_name in self._CHROME_TAGS:
+                    tag.decompose()
+                    continue
+                if tag_name not in {"html", "body", "main", "article"}:
+                    attrs = tag.attrs or {}
+                    classes = " ".join(attrs.get("class") or []) if isinstance(attrs.get("class"), list) else str(attrs.get("class") or "")
+                    el_id = str(attrs.get("id") or "")
+                    if self._CHROME_ATTR_RE.search(classes) or self._CHROME_ATTR_RE.search(el_id):
+                        tag.decompose()
+            raw_fallback = self.normalize_space(clone.get_text(" ", strip=True))
+        return raw_fallback or self.normalize_space(content_text)
+
+    def extract_promotion_description(
+        self,
+        container,
+        content_text: str | None = None,
+        *,
+        title: str | None = None,
+        max_length: int = 500,
+    ) -> str | None:
+        normalized_title = self.normalize_space(title).lower()
+        noise_pattern = re.compile(
+            r"получить скидку|записаться на|онлайн[- ]?запись|cookie|политик\w* конфиденциальност|"
+            r"соглашени\w* об обработке|все акции|назад к списку|поделиться в|"
+            r"подписаться на|мы в соцсет|авторское право|все права защищены",
+            re.IGNORECASE,
+        )
+        signal_pattern = re.compile(
+            r"скид|акци|%|byn|руб|бесплатн|подар|включ|вход|при[её]м|консультац|"
+            r"узи|мрт|кт\b|анализ|чек[- ]?ап|чекап|комплекс|действует|услови|"
+            r"первичн|стоимост|цен[аы]|процедур|обследован|програм|бонус|выгод|рассроч",
+            re.IGNORECASE,
+        )
+
+        fragments: list[str] = []
+        if container is not None and hasattr(container, "select"):
+            for node in container.select("p, li, .desc, .text, .preview, .detail-text"):
+                if self._is_in_chrome_region(node):
+                    continue
+                # Avoid duplicating parent wrapper text alongside its own nested <p>/<li> children.
+                if node.find(["p", "li"]):
+                    continue
+                text = self.normalize_space(node.get_text(" ", strip=True))
+                if len(text) < 15 or len(text) > 1200:
+                    continue
+                # Skip navigation/menu link items whose text is almost entirely an anchor tag.
+                link_text_len = sum(len(self.normalize_space(a.get_text(" ", strip=True))) for a in node.select("a"))
+                if link_text_len > 0 and link_text_len >= len(text) * 0.8:
+                    continue
+                lowered = text.lower()
+                if normalized_title and lowered == normalized_title:
+                    continue
+                if noise_pattern.search(lowered):
+                    continue
+                if text not in fragments:
+                    fragments.append(text)
+
+        prioritized = [item for item in fragments if signal_pattern.search(item)]
+        chosen = list(prioritized or fragments)
+
+        if chosen:
+            merged = self.normalize_space(" ".join(chosen))
+            if len(merged) < 80:
+                for extra in fragments:
+                    if extra not in chosen:
+                        chosen.append(extra)
+                merged = self.normalize_space(" ".join(chosen))
+            if len(merged) >= 40:
+                return self._trim_promotion_description(merged, max_length)
+
+        fallback = self._extract_clean_fallback_text(container, content_text)
+        if not fallback:
+            return None
+
+        if normalized_title and fallback.lower().startswith(normalized_title):
+            fallback = fallback[len(normalized_title):].lstrip(" .:-—–")
+
+        if noise_pattern.search(fallback) and len(fallback) < 120:
+            return None
+
+        if len(fallback) < 40:
+            return None
+
+        return self._trim_promotion_description(fallback, max_length) or None
+
     def get_selectors(self, key_path: str) -> list[str]:
         source_selectors = self.config.selectors.get(self.source_name, {})
         keys = key_path.split('.')

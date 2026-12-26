@@ -56,7 +56,15 @@ class LifeCityScraper(BaseScraper):
             title = self.normalize_space(heading.get_text(" ", strip=True) if heading else "")
             if not title:
                 continue
-            content_text = self.normalize_space(soup.get_text(" ", strip=True))
+            content = (
+                soup.select_one("article")
+                or soup.select_one(".entry-content")
+                or soup.select_one(".content")
+                or soup.select_one("main")
+            )
+            content_text = self.normalize_space(
+                content.get_text(" ", strip=True) if content else soup.get_text(" ", strip=True),
+            )
             valid_until = self._find_deadline(content_text)
             published_on = self._find_published_on_from_url(promo_url)
             if self._is_stale_news_promotion(valid_until, published_on):
@@ -73,6 +81,11 @@ class LifeCityScraper(BaseScraper):
                     valid_until=valid_until,
                     published_at=published_on,
                     source_url=response.url,
+                    description=self.extract_promotion_description(
+                        content or soup,
+                        content_text,
+                        title=title,
+                    ),
                 )
             )
         return promotions

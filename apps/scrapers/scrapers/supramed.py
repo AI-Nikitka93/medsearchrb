@@ -59,6 +59,28 @@ class SupraMedScraper(BaseScraper):
         for promo_url, title in self._unique_candidates(promo_candidates):
             if not self.promotion_is_active(title, None, None):
                 continue
+            description = None
+            try:
+                self.polite_sleep()
+                detail = self.client.get_text(promo_url, referer=self.absolute_url("/sales/"))
+                detail_soup = self.soup(detail.text)
+                detail_content = (
+                    detail_soup.select_one("article")
+                    or detail_soup.select_one(".entry-content")
+                    or detail_soup.select_one(".content")
+                    or detail_soup.select_one("main")
+                    or detail_soup
+                )
+                detail_text = self.normalize_space(detail_content.get_text(" ", strip=True))
+                if not self.promotion_is_active(title, detail_text, None):
+                    continue
+                description = self.extract_promotion_description(
+                    detail_content,
+                    detail_text,
+                    title=title,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.report.notes.append(f"detail_failed:{promo_url}:{exc}")
             promotions.append(
                 PromotionRecord(
                     source=self.source_name,
@@ -67,6 +89,7 @@ class SupraMedScraper(BaseScraper):
                     url=promo_url,
                     clinic_external_id=clinic_external_id,
                     source_url=promo_url,
+                    description=description,
                 )
             )
         return promotions
