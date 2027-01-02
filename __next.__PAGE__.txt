@@ -1,6 +1,6 @@
 1:"$Sreact.fragment"
-2:I[40602,["/medsearchrb/_next/static/chunks/14x4xt2pc7lku.js","/medsearchrb/_next/static/chunks/0d3shmwh5_nmn.js","/medsearchrb/_next/static/chunks/0bf7jjd-e3y0_.js"],"CatalogApp"]
+2:I[40602,["/medsearchrb/_next/static/chunks/14x4xt2pc7lku.js","/medsearchrb/_next/static/chunks/0d3shmwh5_nmn.js","/medsearchrb/_next/static/chunks/0o2oyxuf.wf6c.js"],"CatalogApp"]
 3:I[97367,["/medsearchrb/_next/static/chunks/14x4xt2pc7lku.js","/medsearchrb/_next/static/chunks/0d3shmwh5_nmn.js"],"OutletBoundary"]
 4:"$Sreact.suspense"
-0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"initialScreen":"home"}],[["$","script","script-0",{"src":"/medsearchrb/_next/static/chunks/0bf7jjd-e3y0_.js","async":true}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"Go8ktERjJi7IH1h6Fjbty"}
+0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"initialScreen":"home"}],[["$","script","script-0",{"src":"/medsearchrb/_next/static/chunks/0o2oyxuf.wf6c.js","async":true}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"Iw1gQ98FsyeTDO63K3OEt"}
 5:null
